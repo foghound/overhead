@@ -1,0 +1,7 @@
+# On the Pi, deploy/install.sh installs most of these from apt first
+# (prebuilt for ARM); pip only fills in what's missing.
+pygame>=2.1
+requests>=2.25
+qrcode>=7.0
+holidays>=0.20
+python-dateutil>=2.8

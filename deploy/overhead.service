@@ -1,0 +1,25 @@
+[Unit]
+Description=Overhead radar display
+After=network.target
+# keep restarting forever (power blips, updates, crashes)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+SupplementaryGroups=video render input
+WorkingDirectory=@APP_DIR@
+Environment=PYTHONUNBUFFERED=1
+Environment=PYGAME_HIDE_SUPPORT_PROMPT=1
+Environment=SDL_VIDEODRIVER=kmsdrm
+# radar.guard rolls back an update that keeps failing, then starts the radar
+ExecStart=@APP_DIR@/.venv/bin/python -m radar.guard
+# exiting (including after an update) just restarts the app
+Restart=always
+RestartSec=3
+# the main loop pings systemd; a frozen app is killed and restarted
+WatchdogSec=60
+NotifyAccess=main
+
+[Install]
+WantedBy=multi-user.target

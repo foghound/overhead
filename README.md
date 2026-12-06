@@ -1,2 +1,159 @@
 # overhead
-flight and weather radar on raspberry pi
+
+A desk display that shows the planes flying near your house, plus the weather radar, styled like an 80s-90s cockpit display (or a Star Trek LCARS PADD). Runs on a Raspberry Pi, most settings are cahnged from another device over wifi, and self-updates.
+
+## Table of Contents
+
+- [Install on the Pi](#install-on-the-pi)
+  - [The setup I used](#the-setup-i-used)
+  - [Installation steps](#installation-steps)
+- [Run it on a PC (development)](#run-it-on-a-pc-development)
+- [Screens](#screens)
+  - [Styles](#styles)
+- [LCARS](#lcars)
+  - [LCARS font](#lcars-font)
+  - [Stardate](#stardate)
+- [Technical Notes](#technical-notes)
+- [Releasing an update](#releasing-an-update)
+- [API keys](#api-keys)
+- [Data sources](#data-sources)
+
+## Install on the Pi
+### The setup I used
+
+The setup this is built for is a Raspberry Pi 3 A+ with a 5 inch, 1024 x 600 Elecrow touchscreen monitor. Heatsink was added to the Pi to avoid overheating. You'll need HDMI to HDMI and USB-A to USB-C to connect the Pi to the monitor. I'd recommend ribbons over cables but work w/ what you got.
+
+The panel is about 237 pixels per inch, so everything is drawn aboout 1.5x what I would do for a standard 800x480 monitor.
+
+Case will be 3D printed, I'll add the print file to this repo when it's done. M2.5 screws will be used to assemble.
+
+I'm new at futzing with hardware. If you read this and think the setup sucks, let me know. Happy to list other configs and improve my own. :-)
+
+#### Modifications I'd like to make down the road:
+
+* installing a battery for wireless/portability functionality
+* a speaker + sound effects (would be super sick with the LCARS theme)
+* 
+
+### Installation steps
+1. Flash Raspberry Pi OS Lite (32-bit) w/ Raspberry Pi Imager. In its settings, set the hostname (`overhead`), user, Wi-Fi and timezone, and turn on SSH.
+2. Put the heatsink on. Plug the screen's HDMI into the Pi, and its USB-C into the Pi's USB-A (that's touch + power).
+3. Clone the latest release and install:
+
+   ```sh
+   git clone https://github.com/foghound/overhead.git ~/overhead
+   cd ~/overhead && git checkout "$(git tag -l 'v*' --sort=-v:refname | head -1)"
+   ./deploy/install.sh
+   sudo reboot
+   ```
+
+   Private fork? Clone over SSH (`git@github.com:<owner>/overhead.git`) w/ a read-only deploy key: run `ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519` on the Pi, then add `~/.ssh/id_ed25519.pub` under the repo's Settings → Deploy keys.
+
+4. It starts on boot. Tap MENU, scan the QR code w/ your phone, and set your address, a name for the greeting and (optionally) a birthday. Press EXEC. That stuff stays in `settings.json` on the Pi and never goes in git.
+
+Logs: `journalctl -u overhead -f`. Restart: `sudo systemctl restart overhead`.
+
+install.sh also lets the app manage Wi-Fi and power off the Pi, hides the login prompt on the screen, and runs `deploy/protect-sd.sh` to go easy on the SD card (logs and `/tmp` live in RAM, so logs reset every reboot). Use a decent A1 card.
+
+## Run it on a PC (development)
+
+Python 3.11+.
+
+```sh
+python -m venv .venv
+.venv/Scripts/pip install -r requirements.txt      # Linux/macOS: .venv/bin/pip
+python -m radar --demo --windowed                  # sample traffic + weather, no network
+python -m radar --windowed                         # live data (set the address first)
+python -m radar --demo --screenshot out.png --state aircraft   # flight|aircraft|weather|conditions|menu|boot|wifi|wifi_entry
+```
+
+The phone page is on port 8080 (the MENU QR code has the address + key). Esc quits, F12 saves a screenshot. In `--demo`, W fakes a Wi-Fi drop, and the fake networks' password is `radar1234`. Settings live in `settings.json` (git ignores it; set `OVERHEAD_DATA_DIR` to move it). Check new screens on the real panel, b/c a monitor shows them way bigger.
+
+Tests: `pip install pytest`, then `python -m pytest`.
+
+## Screens
+
+| Button | What it does |
+| --- | --- |
+| TFC | Planes, TCAS style. Hollow diamond = traffic, filled = nearby, amber circle = close, red square = emergency squawk. Tap a plane for its details. Small circles are airports (turn them off on the phone page) |
+| WX | Weather radar in airborne colors (green, yellow, red, magenta). Tap it for current conditions + the next 24 h |
+| RNG ▲ ▼ | Range, 5 to 120 NM. Pinch works too, or Ctrl + scroll on a PC |
+| LOCK | Stays on this screen at this zoom. Tap again to unlock |
+| MENU | View, style, palette, phone setup, Wi-Fi, updates, power, about |
+
+### Styles
+
+MENU → STYLE switches between three:
+
+- Cockpit: the 1988 nav display. ARC shows the 100° the arc faces, ROSE shows all 360°. Pick which way the arc faces on the phone page.
+- Console: a panel of old monitors w/ a phosphor sweep. Tap the lit FLIGHT or WEATHER key to hide the side column. Uses more CPU than the others b/c of the sweep.
+- LCARS: the Star Trek look (more below).
+
+Palettes: Default Neon, Mono Green, Desert Duo, Enterprise and Icing. Planes are colored by type, and red is saved for emergency squawks.
+
+## LCARS
+
+Based on [louh/lcars](https://github.com/louh/lcars) and the LCARSMANIA design guide. The sidebar blocks are the buttons, and planes show up as ( ● ). It has its own 7 palettes from the Okudagrams color list, and emergencies are the red-alert red, F5173C, in all of them. Tap the lit FLIGHT or WEATHER block to hide the side column.
+
+### LCARS font
+
+The panels use Antonio, a free font b/c I'm too broke to get Helvetica Ultra Compressed (the real LCARS font). If you own it (oooh look at you, fancy pants), drop the file in a `fonts/` folder next to `settings.json`, name it `HelveticaLTStd-UltraComp.otf`, `lcars.otf` or `lcars.ttf`, and restart.
+
+### Stardate
+
+LCARS shows a stardate under the date, like `SD 41766.9` on Christmas 2026. The first two digits are the year: TNG season 1 (2364) is 41xxx, and the radar treats 2026 as 2364, so each real year adds 1000. The last three count through the year, starting at the March equinox so it follows the sun. The math is in `radar/stardate.py`.
+
+It stays under Picard's 78xxx until 2063. If this repo is still used in 2063, i'll be impressed. Feel free to update the calculation then if I don't.
+
+## Technical Notes
+
+- Plug it in to turn it on. MENU → POWER has SLEEP and SHUT DOWN.
+- The Pi has no clock battery, so after a power cut the time shows `--:--` until it gets the time from the internet.
+- Radar and weather swap every 5 min so the screen doesn't burn in. Change it under POWER on the phone page, or LOCK to stop it.
+- If the Wi-Fi drops for 45 s, the Wi-Fi page opens. NetworkManager saves the passwords, not the app.
+- MENU → ABOUT has a QR code to my GitHub (change `AUTHOR_URL` in `radar/config.py` if you fork this).
+
+## Releasing an update
+
+The radar only runs tagged releases.
+
+```sh
+# bump VERSION (e.g. 1.0.1), commit, then:
+git tag v1.0.1
+git push origin main --tags
+```
+
+Then on the radar: MENU → CHECK UPDATE → INSTALL (or use the phone page). If a new version crashes 3 times in a row, it rolls back to the last one and won't offer that tag again, so ship the fix as a new tag. Keep `radar/guard.py` small and standard-library only, since it's what does the rollback.
+
+## API keys
+
+Get your own keys, don't use mine. Planes come from two places, adsb.lol and OpenSky, and the radar uses both at once: whichever has the newest position for a plane wins. Both work w/o a key, but you'll want the free ones:
+
+| | No key | Free key |
+| --- | --- | --- |
+| [adsb.lol](https://api.adsb.lol/docs) | 500 requests a day | 1,000 a day (more if you feed them data) |
+| [OpenSky](https://opensky-network.org) | 400 a day | 4,000 a day w/ a free account |
+
+W/ both free keys the planes update about every 12 s. W/o keys it's more like every couple minutes. The radar spaces its requests out so they last all day, stops asking while the screen sleeps at night, and keeps the planes gliding along their heading between updates.
+
+To set them up, open the phone page → DATA:
+
+- adsb.lol: paste your key.
+- OpenSky: make an account, create an API client on your account page, and paste its client ID and secret.
+
+Then hit EXEC. Keys live in `settings.json` on the Pi, which git ignores. The phone page only shows the last 4 characters, and each key only goes to its own site. Never put a key in the code or commit it.
+
+Heads up: the no-key limits are per IP, so running the radar on your PC at home uses up the Pi's share too.
+
+## Data sources
+
+| Data | Source |
+| --- | --- |
+| Aircraft | [adsb.lol](https://api.adsb.lol/docs) + [OpenSky Network](https://opensky-network.org), merged (free keys recommended, see [API keys](#api-keys)) |
+| Routes | [adsbdb.com](https://www.adsbdb.com), a best guess, hence "ROUTE MAY VARY" |
+| Weather radar | Iowa Environmental Mesonet NEXRAD composite |
+| Conditions | [Open-Meteo](https://open-meteo.com) |
+| Address → lat/lon | OpenStreetMap Nominatim |
+| Airports | [OurAirports](https://ourairports.com/data/) (public domain), downloaded once and saved on the Pi |
+
+Fonts: [Obel Mono](https://typographic.systems/obel-mono) and [Antonio](https://github.com/googlefonts/antonioFont), both under the SIL Open Font License 1.1 (license files in `radar/assets/fonts/`).
