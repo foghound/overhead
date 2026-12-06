@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0B0E10">
+<title>Radar setup</title>
+<style>
+@font-face{font-family:"Obel Mono";src:url(/fonts/ObelMono-Regular.ttf) format("truetype");font-weight:400}
+@font-face{font-family:"Obel Mono";src:url(/fonts/ObelMono-Bold.ttf) format("truetype");font-weight:700}
+@font-face{font-family:"Obel Mono";src:url(/fonts/ObelMono-ExtraBold.ttf) format("truetype");font-weight:800}
+*{box-sizing:border-box}
+body{margin:0;background:#0B0E10;color:#F8F9FA;font-family:"Obel Mono",ui-monospace,monospace;-webkit-text-size-adjust:100%}
+main{max-width:520px;min-width:0;margin:0 auto;padding:18px 14px 28px;display:flex;flex-direction:column;gap:12px}
+header{display:flex;justify-content:space-between;align-items:baseline}
+h1{margin:0;font-size:22px;font-weight:800;letter-spacing:3px;color:#3DFF9A;text-shadow:0 0 8px rgba(61,255,154,.5)}
+#link{font-size:11px;letter-spacing:2px;color:#46D2FF}
+#link.bad{color:#FF4D3A}
+.pg{border:2px solid #4A5560;background:#000;min-width:0}
+.pg[open]{border-color:#5D6B78}
+.t{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 14px;font-size:16px;font-weight:800;letter-spacing:2px;color:#3DFF9A;cursor:pointer;list-style:none;user-select:none;-webkit-user-select:none}
+.t::-webkit-details-marker{display:none}
+.t::after{content:"▼";font-size:11px;color:#46D2FF;transition:transform .15s}
+.pg[open] .t::after{transform:rotate(180deg)}
+.t .sum{flex:1 1 0;min-width:0;font-size:11px;font-weight:700;letter-spacing:1px;color:#46D2FF;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t .sum.warn{color:#FFC83D}
+.pg[open] .t .sum{visibility:hidden}
+.body{padding:0 14px 14px;display:flex;flex-direction:column;gap:10px}
+.tools{display:flex;justify-content:flex-end;gap:16px;margin:-4px 0}
+.tools button{background:none;border:0;color:#46D2FF;font:inherit;font-size:11px;font-weight:700;letter-spacing:2px;padding:6px 0;cursor:pointer}
+.lab{display:flex;flex-direction:column;gap:5px;font-size:11px;letter-spacing:2px;color:#46D2FF}
+.in{height:44px;width:100%;padding:0 10px;background:#0B0E10;border:1px solid #4A5560;border-radius:0;color:#F8F9FA;font:inherit;font-size:17px;font-weight:700;letter-spacing:1px;text-transform:uppercase}
+.in::placeholder{color:#5D6770}
+.opts{display:flex;flex-direction:column;gap:2px}
+.opts.row{flex-direction:row;gap:8px;flex-wrap:wrap}
+.opts.row .o{flex:1;justify-content:center;gap:6px;min-width:56px}
+.o{display:flex;justify-content:space-between;align-items:center;min-height:44px;padding:0 4px;background:transparent;border:0;border-bottom:1px solid #1C2228;color:#F8F9FA;font:inherit;font-size:16px;font-weight:700;letter-spacing:1px;text-align:left;cursor:pointer}
+.o:disabled{color:#5D6770}
+.sel{color:#3DFF9A}
+.sel::after{content:"<SEL>";font-size:11px;color:#3DFF9A}
+.row{display:flex;justify-content:space-between;align-items:center;min-height:44px;font-size:15px;font-weight:700;color:#F8F9FA;border-bottom:1px solid #1C2228}
+.row input{width:22px;height:22px;accent-color:#3DFF9A}
+.note{font-size:11px;letter-spacing:1px;line-height:1.5;color:#7FB8A8}
+.red{color:#FF4D3A}
+.err{font-size:11px;letter-spacing:1px;color:#FF4D3A;min-height:0}
+.lsk{display:flex;align-items:center;min-height:44px;background:transparent;border:0;color:#F8F9FA;font:inherit;font-size:16px;font-weight:700;letter-spacing:1px;padding:0 4px;cursor:pointer}
+.lsk.amb{color:#FFC83D}
+.keys{display:flex;gap:10px;margin-top:4px}
+.key{flex:1;height:56px;position:relative;background:#2A2D30;border:1px solid #3A3E42;border-bottom:4px solid #101112;border-radius:4px;color:#E6E8EA;font:inherit;font-size:14px;font-weight:700;letter-spacing:2px;cursor:pointer}
+.key:active{border-bottom-width:1px;transform:translateY(3px)}
+.key.exec{padding-top:8px}
+.key.exec::before{content:"";position:absolute;top:7px;left:12px;right:12px;height:5px;background:#FFC83D;box-shadow:0 0 10px #FFC83D}
+#msg{font-size:11px;letter-spacing:1px;color:#7FB8A8;text-align:center;min-height:16px}
+#msg,#updstatus{white-space:pre}
+.key:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<main>
+<header><h1>RADAR SETUP</h1><span id="link">● LINK ...</span></header>
+<div class="tools"><button type="button" id="openall">OPEN ALL</button><button type="button" id="closeall">CLOSE ALL</button></div>
+
+<details class="pg" id="sec_profile"><summary class="t">PROFILE<span class="sum" id="sum_profile"></span></summary>
+<div class="body">
+<label class="lab">NAME<input class="in" id="name" maxlength="16" autocomplete="off"></label>
+<label class="lab">BIRTHDAY<input class="in" id="birthday" placeholder="MM/DD" inputmode="numeric" maxlength="5"></label>
+<div class="err" data-err="birthday"></div>
+<div class="row"><label for="greeting">BOOT GREETING</label><input id="greeting" type="checkbox"></div>
+</div>
+</details>
+
+<details class="pg" id="sec_location"><summary class="t">LOCATION<span class="sum" id="sum_location"></span></summary>
+<div class="body">
+<label class="lab">HOME ADDRESS<input class="in" id="address" placeholder="STREET, CITY, STATE" autocomplete="street-address"></label>
+<div class="note" id="loclabel"></div>
+<div class="err" data-err="address"></div>
+<div class="lab">RANGE<div class="opts" id="range_nm"></div></div>
+</div>
+</details>
+
+<details class="pg" id="sec_display"><summary class="t">DISPLAY<span class="sum" id="sum_display"></span></summary>
+<div class="body">
+<div class="lab">STYLE<div class="opts" id="style"></div></div>
+<div class="lab" id="palrow">PALETTE<div class="opts" id="theme"></div></div>
+<div class="lab" id="lcarsrow">LCARS PALETTE<div class="opts" id="lcars_palette"></div></div>
+<div class="lab">VIEW<div class="opts" id="view"></div></div>
+<div class="lab" id="arcrow">ARC FACES<div class="opts row" id="arc_heading"></div></div>
+<div class="lab">REFRESH<div class="opts row" id="refresh_s"></div></div>
+<div class="lab">UNITS<div class="opts" id="units"></div></div>
+<div class="lab">CLOCK<div class="opts row" id="clock"></div></div>
+<div class="lab">GLOW<div class="opts row" id="glow"></div></div>
+<div class="row"><label for="airports">AIRPORTS</label><input id="airports" type="checkbox"></div>
+<div class="row"><label for="scanlines">SCANLINES</label><input id="scanlines" type="checkbox"></div>
+</div>
+</details>
+
+<details class="pg" id="sec_traffic"><summary class="t">TRAFFIC FILTER<span class="sum" id="sum_traffic"></span></summary>
+<div class="body">
+<div class="note" style="font-size:12px;font-weight:700;color:#46D2FF">SHOW ON RADAR</div>
+<div id="filters"></div>
+<div class="note red">EMERGENCIES ALWAYS SHOWN</div>
+</div>
+</details>
+
+<details class="pg" id="sec_squawk"><summary class="t">SQUAWK<span class="sum" id="sum_squawk"></span></summary>
+<div class="body">
+<div class="note red" style="font-size:12px;font-weight:700">7700 / 7600 / 7500 ALWAYS SHOWN</div>
+<div class="row"><label for="squawk_show_all">SHOW ALL CODES</label><input id="squawk_show_all" type="checkbox"></div>
+<div class="row"><label for="squawk_vfr">1200 VFR</label><input id="squawk_vfr" type="checkbox"></div>
+<label class="lab">HIGHLIGHT CODES<input class="in" id="squawk_highlight" placeholder="4000, 5100" inputmode="numeric"></label>
+<div class="err" data-err="squawk_highlight"></div>
+</div>
+</details>
+
+<details class="pg" id="sec_power"><summary class="t">POWER<span class="sum" id="sum_power"></span></summary>
+<div class="body">
+<div class="row"><label for="sleep_enabled">SLEEP SCHEDULE</label><input id="sleep_enabled" type="checkbox"></div>
+<div style="display:flex;gap:10px">
+<label class="lab" style="flex:1">SLEEP<input class="in" id="sleep_time" type="time"></label>
+<label class="lab" style="flex:1">WAKE<input class="in" id="wake_time" type="time"></label>
+</div>
+<div class="row"><label for="auto_dim">AUTO-DIM</label><input id="auto_dim" type="checkbox"></div>
+<div class="lab">DIM LEVEL<div class="opts row" id="dim_level"></div></div>
+<div class="row"><label for="pixel_shift">PIXEL SHIFT</label><input id="pixel_shift" type="checkbox"></div>
+<div class="lab">SWAP RADAR / WEATHER<div class="opts row" id="cycle_min"></div></div>
+<div class="note">EVERY FEW MINUTES, TO SAVE THE SCREEN FROM BURN-IN. LOCK ON THE RADAR STOPS IT.</div>
+</div>
+</details>
+
+<details class="pg" id="sec_data"><summary class="t">DATA<span class="sum" id="sum_data"></span></summary>
+<div class="body">
+<label class="lab">ADSB.LOL API KEY<input class="in" id="adsb_key" type="password" autocomplete="off" placeholder="PASTE YOUR KEY"></label>
+<div class="note" id="keynote"></div>
+<div class="err" data-err="adsb_key"></div>
+<button class="lsk amb" type="button" id="clearkey" hidden>&lt;REMOVE KEY</button>
+<div class="note">GET YOUR OWN FREE KEY AT ADSB.LOL. WITHOUT ONE IT GETS 500 UPDATES A DAY.</div>
+<div class="row"><label for="opensky">ALSO USE OPENSKY</label><input id="opensky" type="checkbox"></div>
+<label class="lab">OPENSKY CLIENT ID<input class="in" id="opensky_id" type="password" autocomplete="off" placeholder="PASTE YOUR CLIENT ID"></label>
+<label class="lab">OPENSKY CLIENT SECRET<input class="in" id="opensky_secret" type="password" autocomplete="off" placeholder="PASTE YOUR CLIENT SECRET"></label>
+<div class="note" id="osnote"></div>
+<div class="err" data-err="opensky_id"></div><div class="err" data-err="opensky_secret"></div>
+<button class="lsk amb" type="button" id="clearos" hidden>&lt;REMOVE OPENSKY LOGIN</button>
+<div class="note">MAKE AN API CLIENT ON YOUR OPENSKY ACCOUNT PAGE. WITHOUT ONE IT GETS 400 UPDATES A DAY. THE RADAR USES BOTH, SPACES ITS REQUESTS TO LAST ALL DAY AND STOPS WHILE THE SCREEN SLEEPS.</div>
+</div>
+</details>
+
+<details class="pg" id="sec_software"><summary class="t">SOFTWARE<span class="sum" id="sum_software"></span></summary>
+<div class="body">
+<div class="row"><span>INSTALLED</span><span id="version" style="color:#3DFF9A"></span></div>
+<div class="note" id="updstatus"></div>
+<button class="lsk" type="button" id="check">CHECK FOR UPDATE&gt;</button>
+<button class="lsk" type="button" id="install" hidden>INSTALL UPDATE&gt;</button>
+<button class="lsk amb" type="button" id="rollback">&lt;ROLL BACK</button>
+</div>
+</details>
+
+<div class="keys">
+<button class="key" type="button" id="cancel">CANCEL</button>
+<button class="key exec" type="button" id="exec">EXEC</button>
+</div>
+<div id="msg">SELECT EXEC TO APPLY CHANGES.</div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const FILTER_NAMES = {airliners:"AIRLINERS", small:"SMALL PLANES", helicopters:"HELICOPTERS",
+  military:"MILITARY", balloons:"BLIMPS & BALLOONS", gliders:"GLIDERS & ULTRALIGHTS",
+  drones:"DRONES", ground:"GROUND TRAFFIC", unknown:"UNKNOWN TYPE"};
+const CHOICES = {
+  style: [["cockpit","COCKPIT · NAV DISPLAY"],["console","CONSOLE · MONITOR PANEL"],
+          ["lcars","LCARS · STARSHIP PANEL"]],
+  view: [["arc","ARC · FORWARD 100°"],["rose","ROSE · FULL 360°"]],
+  arc_heading: [[0,"N"],[45,"NE"],[90,"E"],[135,"SE"],[180,"S"],[225,"SW"],[270,"W"],[315,"NW"]],
+  refresh_s: [[5,"5S"],[10,"10S"],[30,"30S"]],
+  units: [["imperial","°F · KT · FT"],["metric","°C · KM/H · M"]],
+  clock: [["24","24 HOUR"],["12","12 HOUR"]],
+  dim_level: [[20,"20%"],[40,"40%"],[60,"60%"]],
+  cycle_min: [[0,"OFF"],[1,"1M"],[2,"2M"],[5,"5M"],[10,"10M"],[15,"15M"],[30,"30M"]],
+  glow: [["off","OFF"],["soft","SOFT"],["full","FULL"]],
+};
+let state = {}, meta = {}, first = true;
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)};
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 403) throw new Error("FORBIDDEN: SCAN THE QR CODE AGAIN");
+  return j;
+}
+
+function options(id, list, cur) {
+  const box = $(id); box.innerHTML = "";
+  for (const [val, label, disabled] of list) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "o" + (String(val) === String(cur) ? " sel" : "");
+    b.textContent = label; b.dataset.val = val; b.disabled = !!disabled;
+    b.onclick = () => { for (const x of box.children) x.classList.remove("sel"); b.classList.add("sel"); if (id === "view") arcRow(); if (id === "style") palNote(); };
+    box.appendChild(b);
+  }
+}
+const picked = (id) => { const s = $(id).querySelector(".sel"); return s ? s.dataset.val : undefined; };
+function arcRow() { $("arcrow").style.display = picked("view") === "rose" ? "none" : ""; }
+function palNote() {   // LCARS has its own palettes; the others share PALETTE
+  const lc = picked("style") === "lcars";
+  $("palrow").style.display = lc ? "none" : ""; $("lcarsrow").style.display = lc ? "" : "none";
+}
+
+function render() {
+  const s = state;
+  $("name").value = s.name || ""; $("birthday").value = s.birthday || "";
+  $("greeting").checked = s.greeting;
+  $("address").value = s.address || "";
+  $("loclabel").textContent = s.lat == null ? "HOME NOT SET: RADAR NEEDS AN ADDRESS" :
+     `${(s.location_label || "").toUpperCase().slice(0, 90)} (${s.lat.toFixed(3)}, ${s.lon.toFixed(3)})`;
+  options("range_nm", meta.ranges.map(r => [r, `${r} NM`]), s.range_nm);
+  options("style", CHOICES.style, s.style);
+  options("theme", meta.themes, s.theme);
+  options("lcars_palette", meta.lcars_palettes, s.lcars_palette);
+  palNote();
+  options("view", CHOICES.view, s.view);
+  options("arc_heading", CHOICES.arc_heading, s.arc_heading);
+  options("refresh_s", CHOICES.refresh_s, s.refresh_s);
+  options("units", CHOICES.units, s.units);
+  options("clock", CHOICES.clock, s.clock);
+  options("glow", CHOICES.glow, s.glow);
+  options("dim_level", CHOICES.dim_level, s.dim_level);
+  options("cycle_min", CHOICES.cycle_min, s.cycle_min);
+  arcRow();
+  $("adsb_key").value = "";
+  $("keynote").textContent = s.adsb_key_hint ? "KEY SAVED " + s.adsb_key_hint : "NO KEY SAVED";
+  $("clearkey").hidden = !s.adsb_key_hint;
+  $("opensky").checked = s.opensky;
+  $("opensky_id").value = ""; $("opensky_secret").value = "";
+  $("osnote").textContent = s.opensky_hint ? "OPENSKY LOGIN SAVED " + s.opensky_hint : "NO OPENSKY LOGIN SAVED";
+  $("clearos").hidden = !s.opensky_hint;
+  $("scanlines").checked = s.scanlines;
+  $("airports").checked = s.airports;
+  const f = $("filters"); f.innerHTML = "";
+  for (const k of meta.filters) {
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = `<label for="f_${k}">${FILTER_NAMES[k] || k.toUpperCase()}</label><input id="f_${k}" type="checkbox">`;
+    f.appendChild(row); $("f_" + k).checked = !!s.filters[k];
+  }
+  for (const k of ["squawk_show_all","squawk_vfr","sleep_enabled","auto_dim","pixel_shift"]) $(k).checked = s[k];
+  $("squawk_highlight").value = (s.squawk_highlight || []).join(", ");
+  $("sleep_time").value = s.sleep_time; $("wake_time").value = s.wake_time;
+  $("version").textContent = "V" + meta.version;
+  showUpdate(meta.update);
+  for (const e of document.querySelectorAll("[data-err]")) e.textContent = "";
+  summaries();
+}
+
+// One-line summary of each section, shown on its bar while it's closed.
+function summaries() {
+  const v = collect(), set = (k, text, warn) => {
+    const el = $("sum_" + k); el.textContent = text; el.classList.toggle("warn", !!warn); };
+  set("profile", [v.name.trim().toUpperCase() || "NO NAME", v.birthday && "BDAY " + v.birthday,
+                  !v.greeting && "GREETING OFF"].filter(Boolean).join(" · "), !v.name.trim());
+  if (state.lat == null) set("location", "HOME NOT SET", true);
+  else set("location", `${v.range_nm} NM · ` +
+           ((state.location_label || "").split(",")[0] || "HOME").toUpperCase());
+  const theme = v.style === "lcars" ?
+    "LCARS " + (meta.lcars_palettes.find(t => t[0] === v.lcars_palette) || [0, ""])[1] :
+    (meta.themes.find(t => t[0] === v.theme) || [0, v.theme])[1];
+  set("display", `${theme} · ${(v.view || "").toUpperCase()} · GLOW ${(v.glow || "").toUpperCase()}`);
+  const on = Object.values(v.filters).filter(Boolean).length;
+  set("traffic", `${on} OF ${meta.filters.length} TYPES SHOWN`);
+  const sq = [v.squawk_show_all ? "ALL CODES" : "", !v.squawk_show_all && v.squawk_vfr ? "1200" : "",
+              v.squawk_highlight.trim() && "HIGHLIGHT " + v.squawk_highlight.trim()].filter(Boolean);
+  set("squawk", sq.join(" · ") || "EMERGENCIES ONLY");
+  set("power", (v.sleep_enabled ? `SLEEP ${v.sleep_time}–${v.wake_time}` : "NO SLEEP SCHEDULE") +
+               (v.auto_dim ? ` · DIM ${v.dim_level}%` : "") +
+               (v.cycle_min ? ` · SWAP ${v.cycle_min}M` : ""));
+  const typed = ["adsb_key", "opensky_id", "opensky_secret"].some(k => $(k).value.trim());
+  set("data", typed ? "NEW LOGIN (EXEC TO SAVE)" :
+              [state.adsb_key_hint ? "ADSB.LOL KEY" : "NO ADSB.LOL KEY",
+               !v.opensky ? "OPENSKY OFF" : state.opensky_hint ? "OPENSKY LOGIN" : "OPENSKY ANONYMOUS"].join(" · "),
+      !state.adsb_key_hint);
+  const u = meta.update || {};
+  set("software", "V" + meta.version + (u.available ? " · UPDATE READY" : ""), u.available);
+}
+function openFor(field) {  // open the section that holds a form field
+  const el = document.querySelector(`[data-err="${field}"]`) || $(field);
+  const d = el && el.closest("details"); if (d) d.open = true;
+}
+const sections = () => document.querySelectorAll("details.pg");
+$("openall").onclick = () => sections().forEach(d => d.open = true);
+$("closeall").onclick = () => sections().forEach(d => d.open = false);
+for (const ev of ["input", "change", "click"]) document.addEventListener(ev, () => { if (meta.filters) summaries(); });
+
+function showUpdate(u) {
+  setText($("updstatus"), u && u.status ? u.status : "");
+  $("install").hidden = !(u && u.available);
+}
+
+function collect() {
+  const filters = {};
+  for (const k of meta.filters) filters[k] = $("f_" + k).checked;
+  return {
+    name: $("name").value, birthday: $("birthday").value, greeting: $("greeting").checked,
+    address: $("address").value,
+    range_nm: +picked("range_nm"), style: picked("style"), theme: picked("theme"),
+    lcars_palette: picked("lcars_palette"),
+    view: picked("view"), arc_heading: +picked("arc_heading"), refresh_s: +picked("refresh_s"),
+    units: picked("units"), clock: picked("clock"), glow: picked("glow"), scanlines: $("scanlines").checked, filters,
+    squawk_show_all: $("squawk_show_all").checked, squawk_vfr: $("squawk_vfr").checked,
+    squawk_highlight: $("squawk_highlight").value,
+    sleep_enabled: $("sleep_enabled").checked, sleep_time: $("sleep_time").value,
+    wake_time: $("wake_time").value, auto_dim: $("auto_dim").checked,
+    dim_level: +picked("dim_level"), pixel_shift: $("pixel_shift").checked,
+    cycle_min: +picked("cycle_min"),
+    // the saved key never comes back to the page: send one only when typed
+    ...($("adsb_key").value.trim() ? {adsb_key: $("adsb_key").value.trim()} : {}),
+    ...($("opensky_id").value.trim() ? {opensky_id: $("opensky_id").value.trim()} : {}),
+    ...($("opensky_secret").value.trim() ? {opensky_secret: $("opensky_secret").value.trim()} : {}),
+    opensky: $("opensky").checked, airports: $("airports").checked,
+  };
+}
+
+// Text ending in "..." gets moving dots (". . ." in three steps) while it shows.
+const DOTS = [".    ", ". .  ", ". . ."];
+let dotStep = 0;
+function setText(el, t) {
+  t = t || "";
+  if (t.endsWith("...")) { el.dataset.dots = t.slice(0, -3).trimEnd(); t = el.dataset.dots + " " + DOTS[dotStep % 3]; }
+  else delete el.dataset.dots;
+  el.textContent = t;
+}
+setInterval(() => {
+  dotStep++;
+  for (const el of document.querySelectorAll("[data-dots]")) el.textContent = el.dataset.dots + " " + DOTS[dotStep % 3];
+}, 350);
+function msg(t, bad) { setText($("msg"), t); $("msg").style.color = bad ? "#FF4D3A" : "#7FB8A8"; }
+
+async function load() {
+  try {
+    const j = await api("/api/settings");
+    state = j.settings; meta = j.meta; render(); msg("SELECT EXEC TO APPLY CHANGES.");
+    if (first) { first = false; if (state.lat == null) { openFor("name"); openFor("address"); } }
+  } catch (e) { msg(e.message, true); }
+}
+
+$("cancel").onclick = load;
+$("exec").onclick = async () => {
+  if ($("exec").disabled) return;
+  $("exec").disabled = true;   // one save at a time (an address lookup can take a few seconds)
+  msg("SAVING...");
+  try {
+    const j = await api("/api/settings", collect());
+    if (j.ok) { state = j.settings; meta = j.meta; render(); msg(j.changed.length ? "SAVED AND APPLIED" : "NO CHANGES"); }
+    else {
+      for (const [k, v] of Object.entries(j.errors || {})) {
+        const el = document.querySelector(`[data-err="${k}"]`);
+        if (el) el.textContent = String(v).toUpperCase();
+        openFor(k);
+      }
+      msg("NOT SAVED: " + Object.keys(j.errors || {}).join(", ").toUpperCase(), true);
+    }
+  } catch (e) { msg(e.message, true); }
+  finally { $("exec").disabled = false; }
+};
+async function upd(action) {
+  try { const j = await api("/api/update/" + action, {}); showUpdate(j.meta.update); poll(); }
+  catch (e) { msg(e.message, true); }
+}
+$("check").onclick = () => upd("check");
+$("clearos").onclick = async () => {
+  try {
+    const j = await api("/api/settings", {opensky_id: "", opensky_secret: ""});
+    if (j.ok) { state = j.settings; meta = j.meta; render(); msg("OPENSKY LOGIN REMOVED"); }
+  } catch (e) { msg(e.message, true); }
+};
+$("clearkey").onclick = async () => {
+  try {
+    const j = await api("/api/settings", {adsb_key: ""});
+    if (j.ok) { state = j.settings; meta = j.meta; render(); msg("KEY REMOVED"); }
+  } catch (e) { msg(e.message, true); }
+};
+$("install").onclick = () => { if (confirm("Install the update now? The radar restarts.")) upd("install"); };
+$("rollback").onclick = () => { if (confirm("Roll back to the previous version? The radar restarts.")) upd("rollback"); };
+
+async function poll() {
+  try {
+    const j = await api("/api/status");
+    $("link").textContent = "● LINK OK"; $("link").className = "";
+    showUpdate(j.meta.update);
+    $("version").textContent = "V" + j.meta.version;
+    meta.update = j.meta.update; meta.version = j.meta.version; if (meta.filters) summaries();
+  } catch (e) { $("link").textContent = "● NO LINK"; $("link").className = "bad"; }
+}
+load(); poll(); setInterval(poll, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# Per-device state: never committed, survives updates
+settings.json
+settings.json.*
+cache/
+# fonts you supply yourself (README: LCARS font)
+/fonts/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Dev output
+screenshot-*.png
+shots/
+
+# mockups and their tools (mockups/psd_export.py): local only
+/mockups/
+
+# design notes: local only
+/HANDOFF.md
+
+# to-do list: local only
+/TODO.md
