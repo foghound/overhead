@@ -10,13 +10,14 @@ import time
 
 from . import config, greeting, model, power
 from .clock import ClockSync
+from .data import board as airport_board
 from .data.routes import RouteCache
 from .layouts.base import BootView, View, animate_dots, dots
 from .net.wifi import FakeBackend, WifiManager
 from .sdnotify import notify
 from .settings.store import Store
 from .settings.web import SettingsServer
-from .updater import RESTART_EXIT_CODE, Updater
+from .updater import RESTART_EXIT_CODE, Updater, parse_version
 from .wifi_ui import WifiUI
 
 log = logging.getLogger("radar")
@@ -24,13 +25,14 @@ log = logging.getLogger("radar")
 W, H = config.SCREEN_W, config.SCREEN_H
 FPS_ANIM, FPS_IDLE = 15, 5
 PINCH_STEP = 1.3          # fingers spread or close this much: one range step
+STUCK_FINGER_S = 3.0      # a finger silent this long is assumed lifted
 DEMO_CYCLE_S = 30         # --demo swaps radar and weather this often, to see it work
 APPLY_SHOW_S = 0.6        # a setting that rebuilds the screen shows . . . this long first
 SWIPE_PX = 40             # a finger that slides further isn't a tap
 LOST_CLOSE_S = 60          # close the detail panel this long after a plane vanishes
 BOOT_MIN_S, BOOT_MAX_S = 4.0, 14.0
 FADE_S = 0.5
-STATES = ("boot", "flight", "aircraft", "aircraft2", "weather", "conditions", "menu", "phone",
+STATES = ("boot", "flight", "aircraft", "aircraft2", "airport", "airport2", "weather", "conditions", "menu", "phone",
           "about", "wifi", "wifi_entry", "power", "shutdown")
 WIFI_LOST_S = 45          # Wi-Fi down this long -> show the Wi-Fi setup page
 FORGET_CONFIRM_S = 4
@@ -79,9 +81,10 @@ class App:
         self.screen = "boot"
         self.after_boot = "flight"
         self.panel = None
-        self.panel_page = 0          # aircraft panel page
+        self.panel_page = 0          # aircraft panel page, airport panel tab
         self.menu_page = None        # None | "phone" (QR code)
         self.selected_hex = None
+        self.selected_airport = None  # code of the airport panel's airport
         self.last_track = None
         self.lost_since = None
         self.pressed = (None, 0.0)
@@ -94,8 +97,12 @@ class App:
         self._settings = None
         self._header_key = None
         self._header = ""
+        self._header_short = ""
+        self.updated_mono = self.note_version()   # when an update first ran, or None
         self._qr = (None, None)
         self._last_finger = 0.0
+        self.fb = None                  # gfx.fbdev.Framebuffer when drawing to /dev/fb0
+        self.touch = None               # touch.TouchInput alongside it
         self.fingers = {}               # (touch id, finger id) -> (x, y) on the frame
         self.pinch_d0 = None            # finger spread when the last zoom step happened
         self.tap_pending = None         # first finger's position, tapped when it lifts
@@ -131,34 +138,86 @@ class App:
         """The palette in use (LCARS has its own set)."""
         return self.layout.theme(s)
 
+    def note_version(self):
+        """Remember which version runs; if it's newer than the last one that
+        ran, this start follows an update: returns the time (monotonic)."""
+        now_v, seen = config.read_version(), self.store.get("seen_version") or ""
+        if now_v == seen or self.args.screenshot:
+            return None
+        try:
+            self.store.update({"seen_version": now_v})
+        except Exception:      # a full SD card: carry on without it
+            log.warning("couldn't save the version")
+        new, old = parse_version(now_v), parse_version(seen)
+        return time.monotonic() if new and old and new > old else None
+
     def header(self, s, wall):
+        """The greeting at the top. Also sets self._header_short (no name)
+        for screens where the full one doesn't fit."""
         synced = self.clock.synced
-        key = (wall.date(), wall.hour, s["name"], s["birthday"], s["holiday_country"], synced)
+        updated_at = None
+        if self.updated_mono is not None:
+            ago = time.monotonic() - self.updated_mono
+            if ago < greeting.UPDATED_FOR.total_seconds():
+                updated_at = wall - dt.timedelta(seconds=ago)
+        key = (wall.date(), wall.hour, s["name"], s["birthday"], s["holiday_country"],
+               tuple(sorted((s.get("holidays") or {}).items())), updated_at is not None, synced)
         if key != self._header_key:
-            self._header = greeting.header_text(wall, s["name"], s["birthday"],
-                                                s["holiday_country"], clock_ok=synced)
+            self._header, self._header_short = greeting.header_parts(
+                wall, s["name"], s["birthday"], s["holiday_country"], clock_ok=synced,
+                holidays_on=s.get("holidays"), updated_at=updated_at)
             self._header_key = key
         return self._header
 
     # ---------------------------------------------------------------- pygame
+    def use_framebuffer(self):
+        """Full screen on Linux draws straight into /dev/fb0 (gfx/fbdev.py)
+        unless OVERHEAD_DISPLAY=sdl: SDL's KMSDRM output stays black on a Pi 3."""
+        if self.args.windowed or self.args.screenshot or not sys.platform.startswith("linux"):
+            return False
+        if os.environ.get("OVERHEAD_DISPLAY", "fb").lower() != "fb":
+            return False
+        from .gfx import fbdev
+        return fbdev.available()
+
     def init_display(self):
         import pygame
-        if self.args.screenshot:
+        fb = self.use_framebuffer()
+        if self.args.screenshot or fb:
             os.environ["SDL_VIDEODRIVER"] = "dummy"
         pygame.display.init()
         pygame.font.init()
-        if self.args.windowed or self.args.screenshot:
-            self.display = pygame.display.set_mode((W, H))
+        if fb:
+            from .gfx.fbdev import Framebuffer
+            from .touch import TouchInput
+            pygame.display.set_mode((W, H))      # dummy: only so convert() has a format
+            self.fb = Framebuffer()
+            self.display = self.fb.surface
+            self.touch = TouchInput.open((pygame.FINGERDOWN, pygame.FINGERMOTION,
+                                          pygame.FINGERUP))
+        elif self.args.windowed or self.args.screenshot:
+            self.display = pygame.display.set_mode(getattr(self.args, "size", None) or (W, H))
         else:
             self.display = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
             pygame.mouse.set_visible(False)
         pygame.display.set_caption("Overhead")
         dw, dh = self.display.get_size()
-        self.origin = ((dw - W) // 2, (dh - H) // 2)
-        if (dw, dh) != (W, H):
-            log.warning("display is %dx%d; drawing %dx%d centered", dw, dh, W, H)
-        self.frame = pygame.Surface((W, H)).convert()
-        self.scan = pygame.Surface((W, H)).convert()
+        # Everything is drawn at 1024x600. A smaller screen (an 800x480 DSI
+        # panel) gets each frame shrunk to fit; a bigger one shows it centered.
+        self.scale = min(1.0, dw / W, dh / H)
+        sw, sh = round(W * self.scale), round(H * self.scale)
+        self.origin = ((dw - sw) // 2, (dh - sh) // 2)
+        if self.scale < 1.0:
+            log.info("display is %dx%d; drawing %dx%d shrunk to %dx%d", dw, dh, W, H, sw, sh)
+            # smoothscale needs 32-bit pixels, whatever the screen uses
+            self.frame = pygame.Surface((W, H), 0, 32)
+            self.scaled = pygame.Surface((sw, sh), 0, 32)
+        else:
+            if (dw, dh) != (W, H):
+                log.warning("display is %dx%d; drawing %dx%d centered", dw, dh, W, H)
+            self.frame = pygame.Surface((W, H)).convert()
+            self.scaled = None
+        self.scan = self.frame.copy()
         self.scan.fill((255, 255, 255))
         for y in range(0, H, 3):
             self.scan.fill((178, 178, 178), (0, y, W, 1))
@@ -237,8 +296,10 @@ class App:
 
     def menu(self, s):
         url, short = self.web.url()
+        code = self.web.pair_code() if self.menu_page == "phone" and short else ""
         if self.args.screenshot:
             url, short = "http://192.168.1.50:8080/?k=demo-key", "192.168.1.50:8080"
+            code = "K7M 4QX"
         u = self.updater
         t = time.monotonic()
         if u.busy:
@@ -256,7 +317,7 @@ class App:
             "page": self.menu_page,
             "version": config.read_version(), "qr": self.qr(qr_url) if qr_url else None,
             "author": config.AUTHOR, "author_url": config.AUTHOR_URL,
-            "url_short": short or "", "home": home, "home_color": home_color,
+            "url_short": short or "", "pair_code": code, "home": home, "home_color": home_color,
             # every menu item by slot; layouts/base.py MENU_GRID places them
             "items": {
                 "view": ("view", "VIEW", "ROSE>" if s["view"] == "rose" else "ARC>", "text"),
@@ -293,9 +354,18 @@ class App:
         airports = []
         if s.get("airports", True) and (self.screen if self.screen != "boot" else self.after_boot) == "flight":
             airports = self.airports.scope(s.get("lat"), s.get("lon"), s["range_nm"])
+        airport, board = None, None
+        if self.panel == "airport":
+            airport = self.airports.info(self.selected_airport, s.get("lat"), s.get("lon"))
+            if airport is None:
+                self.close_panel()   # off the list (home moved, airports turned off)
+            else:
+                board = airport_board.build(airport[0], airport[1], airport[2], tracks,
+                                            self.routes)
         return View(
             settings=s, theme=theme, screen=self.screen if self.screen != "boot" else
-            self.after_boot, panel=self.panel, header=self.header(s, wall), tracks=tracks,
+            self.after_boot, panel=self.panel, header=self.header(s, wall),
+            header_short=self._header_short, tracks=tracks,
             selected=sel, selected_lost=lost, route=route,
             feed_status=self.feed_status(s, now), wx_radar=self.weather.radar,
             wx_status=self.wx_status(s, now), conditions=self.weather.conditions,
@@ -308,7 +378,8 @@ class App:
             if now - self.forget_pending[1] < FORGET_CONFIRM_S else None,
             power_msg=self.power_msg, panel_page=self.panel_page,
             now=now, clock=wall, clock_ok=self.clock.synced, locked=self.locked,
-            side_hidden=self.side_hidden, airports=airports)
+            side_hidden=self.side_hidden, airports=airports, airport=airport, board=board,
+            selected_airport=self.selected_airport if airport else None)
 
     # ---------------------------------------------------------------- boot
     def boot_lines(self, s):
@@ -372,6 +443,7 @@ class App:
         self.panel_page = 0
         self.menu_page = None
         self.selected_hex = None
+        self.selected_airport = None
         self.last_track = None
         self.lost_since = None
 
@@ -434,7 +506,12 @@ class App:
         dw, dh = self.display.get_size()
         key = (ev.touch_id, ev.finger_id)
         pos = self._to_frame(ev.x * dw, ev.y * dh)
-        self._last_finger = time.monotonic()
+        now = time.monotonic()
+        if self.fingers and now - self._last_finger > STUCK_FINGER_S:
+            # a lift went missing: without this every later tap looks like a pinch
+            self.fingers.clear()
+            self.pinch_d0 = self.tap_pending = None
+        self._last_finger = now
         if ev.type == pygame.FINGERDOWN:
             self.fingers[key] = pos
             if len(self.fingers) == 1:
@@ -516,8 +593,14 @@ class App:
             self.selected_hex = action[1]
             self.lost_since = None
             self.panel = "aircraft"
+        elif kind == "airport":
+            self.close_panel()   # starts on INBOUND
+            self.selected_airport = action[1]
+            self.panel = "airport"
         elif kind == "page":
             self.panel_page = (self.panel_page + 1) % 2
+        elif kind == "tab":
+            self.panel_page = action[1]
         elif kind == "close":
             self.close_panel()
         elif kind == "conditions":
@@ -726,8 +809,10 @@ class App:
             self.tap(self._to_frame(*ev.pos), view)
 
     def _to_frame(self, x, y):
+        """A point on the screen -> the same point on the 1024x600 frame."""
         sx, sy = self.shift
-        return (x - self.origin[0] - sx, y - self.origin[1] - sy)
+        k = self.scale
+        return ((x - self.origin[0] - sx) / k, (y - self.origin[1] - sy) / k)
 
     # ---------------------------------------------------------------- loop
     def finish_applying(self, now):
@@ -771,10 +856,20 @@ class App:
         if s.get("scanlines"):
             self.frame.blit(self.scan, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
         self.shift = power.pixel_shift(s.get("pixel_shift", True))
+        out = self.frame
+        if self.scaled is not None:
+            pygame.transform.smoothscale(self.frame, self.scaled.get_size(), self.scaled)
+            out = self.scaled
         self.display.fill((0, 0, 0))
-        self.display.blit(self.frame, (self.origin[0] + self.shift[0],
-                                       self.origin[1] + self.shift[1]))
-        pygame.display.flip()
+        self.display.blit(out, (self.origin[0] + self.shift[0], self.origin[1] + self.shift[1]))
+        self.present()
+
+    def present(self):
+        import pygame
+        if self.fb is not None:
+            self.fb.present()
+        else:
+            pygame.display.flip()
 
     def run(self):
         import pygame
@@ -805,7 +900,10 @@ class App:
             s = self.settings()
             wall = dt.datetime.now()
             tracks = self.tracks(s, now)
-            for ev in pygame.event.get():
+            events = pygame.event.get()
+            if self.touch is not None:
+                events += self.touch.read()
+            for ev in events:
                 if view is not None or ev.type in (pygame.QUIT, pygame.KEYDOWN):
                     self.handle(ev, view)
             s = self.settings()   # a tap may have just changed a setting: draw it this frame
@@ -820,7 +918,7 @@ class App:
                 self.feed.paused = True   # no planes to show: don't spend the API quota
                 if not black_drawn:
                     self.display.fill((0, 0, 0))
-                    pygame.display.flip()
+                    self.present()
                     black_drawn = True
                 self._was_asleep = True
                 clock.tick(4)
@@ -886,6 +984,9 @@ class App:
             self.panel, self.selected_hex = "aircraft", next(
                 (t.hex for t in tracks if t.ac.callsign == "AAL1957"), tracks[0].hex if tracks
                 else None)
+        elif state in ("airport", "airport2"):
+            self.panel, self.selected_airport = "airport", "ORD"
+            self.panel_page = 1 if state == "airport2" else 0
         elif state in ("weather", "conditions"):
             self.screen = "weather"
             self.panel = "conditions" if state == "conditions" else None
@@ -907,8 +1008,19 @@ class App:
             time.sleep(0.2)
             self.render(s, now, wall, tracks)
         self.compose(1.0, s)
-        pygame.image.save(self.frame, path)
+        # with --size, save what that screen would show; otherwise the frame itself
+        pygame.image.save(self.display if getattr(self.args, "size", None) else self.frame, path)
         pygame.quit()
+
+
+def _size(text):
+    try:
+        w, h = (int(v) for v in text.lower().split("x"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("use WIDTHxHEIGHT, e.g. 800x480")
+    if w < 320 or h < 200:
+        raise argparse.ArgumentTypeError("too small")
+    return w, h
 
 
 def main(argv=None):
@@ -917,6 +1029,8 @@ def main(argv=None):
     p.add_argument("--demo", action="store_true", help="sample traffic and weather, no network")
     p.add_argument("--screenshot", metavar="PNG", help="render one frame to a file and exit")
     p.add_argument("--state", default="flight", choices=STATES, help="screen for --screenshot")
+    p.add_argument("--size", type=_size, metavar="WxH",
+                   help="window/screenshot size, e.g. 800x480 to preview a smaller screen")
     p.add_argument("--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,

@@ -15,7 +15,7 @@ import threading
 import time
 
 from .. import config
-from ..greeting import parse_birthday
+from ..greeting import HOLIDAY_IDS, parse_birthday
 from ..themes import LCARS_PALETTES, THEMES
 
 log = logging.getLogger(__name__)
@@ -28,6 +28,7 @@ DEFAULTS = {
     "birthday": "",
     "greeting": True,
     "holiday_country": "US",
+    "holidays": {},           # {holiday id: False} turns one off; missing means on
     "address": "",
     "lat": None,
     "lon": None,
@@ -61,6 +62,7 @@ DEFAULTS = {
     "opensky": True,          # also poll OpenSky and merge (anonymous without an account)
     "opensky_id": "",         # your own OpenSky API client ID and secret; same rules
     "opensky_secret": "",
+    "seen_version": "",       # the version that last ran ("NOW WITH FEWER BUGS!" after an update)
     # Advanced, only editable in settings.json:
     "adsb_url": "https://api.adsb.lol/v2/point/{lat}/{lon}/{radius}",
     "screen_off_cmd": "",
@@ -186,6 +188,15 @@ def validate(patch, current):
                     if fk in FILTER_KEYS:
                         f[fk] = _bool(fv)
                 out[key] = f
+            elif key == "holidays":
+                h = dict(current.get("holidays") or {})
+                for hk, hv in dict(val).items():
+                    if hk in HOLIDAY_IDS:
+                        h[hk] = _bool(hv)
+                # only the ones turned off need keeping
+                out[key] = {hk: False for hk in HOLIDAY_IDS if h.get(hk) is False}
+            elif key == "seen_version":
+                out[key] = str(val or "").strip()[:32]
             elif key == "squawk_highlight":
                 if isinstance(val, str):
                     val = re.split(r"[\s,;]+", val.strip("[] "))

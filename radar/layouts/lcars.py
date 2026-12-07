@@ -36,7 +36,8 @@ from ..gfx import draw as D
 from ..greeting import clock_text
 from ..stardate import stardate_text
 from ..themes import DEFAULT_LCARS, LCARS_PALETTES, LCARS_SLOTS, LCARS_UI, rgb
-from .base import MENU_ROWS, menu_columns
+from .base import (AIRPORT_TABS, MENU_ROWS, airport_facts, board_empty, board_note, board_rows,
+                   fit_header, menu_columns)
 from .cockpit import Cockpit, Geom
 from .console import EMERGENCY_WORD, INSET, WX_NAMES, Console, fan_rings, inner
 
@@ -148,7 +149,7 @@ class Lcars(Console):
             self._cockpit.render(frame, v)
             return
         self._delegated = False
-        self._buttons, self._hits = [], []
+        self._buttons, self._hits, self._ap_hits = [], [], []
         if self.c.key != v.theme.key:
             self.c = self._ui(v.theme)
         wide = self._wide(v) or v.panel == "menu"
@@ -172,6 +173,8 @@ class Lcars(Console):
         right = self._right(v)
         if right == "track":
             self._track(frame, v)
+        elif right == "airport":
+            self._airport_panel(frame, v)
         elif right == "weather":
             self._cond_now(frame, v)
         elif right == "conditions":
@@ -291,12 +294,11 @@ class Lcars(Console):
     def _header(self, frame, v):
         th = v.theme
         x0, x1 = SB_R + 20, X1
-        size = TITLE_SIZE
-        title = self.t(v.header.upper(), size, th.active)
-        while title.width > x1 - x0 and size > 30:
-            size -= 2
-            title = self.t(v.header.upper(), size, th.active)
-        title.blit(frame, x1, 70, "right")
+        (text,), size = fit_header(
+            lambda t, sz: self.t(t, sz, th.active).width, v.header.upper(),
+            (v.header_short or v.header).upper(), x1 - x0, TITLE_SIZE, 36, 30,
+            cache=self._fit_cache)
+        self.t(text, size, th.active).blit(frame, x1, 70, "right")
         text, role = self._crew_line(v)
         line = self.t(text, 24, self._role(th, role) if role == "warn" else self.c.a8)
         line.blit(frame, x1, 106, "right")
@@ -575,6 +577,41 @@ class Lcars(Console):
                 self.t(value, 28, col).blit(frame, x, y + 32)
         self._close(frame)
 
+    def _airport_panel(self, frame, v):
+        th = v.theme
+        self._section(frame, CONTENT.y, "AIRPORT", self.c.a6)
+        x0, x1, xc = SIDE_X, X1, SIDE_X + 120
+        from ..data.routes import short_airport_name
+        f = airport_facts(v)
+        self.t(f["code"], 46, th.warn).blit(frame, x0, CONTENT.y + 80)
+        self.t(f["where"], 18, self.c.a8).blit(frame, x1, CONTENT.y + 80, "right")
+        self.t(short_airport_name(f["name"], 24), 22, th.text).blit(frame, x0, CONTENT.y + 110)
+        self.t(f["city"], 18, self.c.a8).blit(frame, x0, CONTENT.y + 134)
+        for x, label, value in ((x0, "ELEV", f["elev"]), (xc, "LONGEST RWY", f["rwy"])):
+            self.t(label, 16, self.c.a8).blit(frame, x, CONTENT.y + 162)
+            self.t(value, 22, th.text).blit(frame, x, CONTENT.y + 188)
+        tab, rows, counts = board_rows(v)
+        x = x0
+        for i, name in enumerate(AIRPORT_TABS):
+            on = i == tab
+            t = self.t(f"{name} {counts[i]}", 22, th.active if on else self.c.a8)
+            r = t.blit(frame, x, CONTENT.y + 228)
+            if on:
+                pygame.draw.rect(frame, th.active, pygame.Rect(r.x, CONTENT.y + 234, r.w, 4))
+            self._buttons.append((r.inflate(20, 30), ("tab", i)))
+            x = r.right + 24
+        if not rows:
+            self.t(board_empty(v, tab), 20, th.dim).blit(frame, x0, CONTENT.y + 270)
+        for i, (hx, cs, other, gap, alt) in enumerate(rows[:4]):
+            y = CONTENT.y + 266 + i * 28
+            self.t(cs, 21, th.text).blit(frame, x0, y)
+            self.t(other, 21, th.active).blit(frame, x0 + 88, y)
+            self.t(gap, 19, self.c.a8).blit(frame, x0 + 134, y)
+            self.t(alt, 19, th.text).blit(frame, x1, y, "right")
+            self._buttons.append((pygame.Rect(x0 - 6, y - 21, x1 - x0 + 12, 28), ("select", hx)))
+        self.t(board_note(v), 16, self.c.a9).blit(frame, x0, CONTENT.bottom - 18)
+        self._close(frame)
+
     def _close(self, frame):
         """CLOSE: a standard button, bottom right of the side column."""
         self._button(frame, pygame.Rect((X1 - PILL[0], CONTENT.bottom - PILL[1]), PILL), "CLOSE",
@@ -713,6 +750,12 @@ class Lcars(Console):
         self.t(lines[0], 30, th.text).blit(frame, x_text, y_qr + 82)
         self.t(lines[1], 20, self.c.a8).blit(frame, x_text, y_qr + 130)
         self.t(link, 30, th.active).blit(frame, x_text, y_qr + 170)
-        self.t(foot[0], 22, foot[1], bold=False).blit(frame, x_text, y_qr + 214)
+        foot_y = y_qr + 214
+        if page == "phone" and m.get("pair_code"):
+            label = self.t("ACCESS CODE", 20, self.c.a8)
+            label.blit(frame, x_text, y_qr + 214)
+            self.t(m["pair_code"], 30, th.warn).blit(frame, x_text + label.width + 16, y_qr + 216)
+            foot_y = y_qr + 256
+        self.t(foot[0], 22, foot[1], bold=False).blit(frame, x_text, foot_y)
         self._button(frame, pygame.Rect((x0, CONTENT.bottom - PILL[1]), PILL), "RETURN",
                      ("menu", "back"))

@@ -50,6 +50,17 @@ ROUTES = {
                     Airport("KBOS", "BOS", "Boston Logan International Airport", "Boston")),
     "BAW217": Route(Airport("EGLL", "LHR", "London Heathrow Airport", "London"),
                     Airport("KIAD", "IAD", "Washington Dulles International Airport", "Washington")),
+    # so the airport panel has INBOUND and OUTBOUND traffic at O'Hare and Midway
+    "FDX1207": Route(Airport("KMEM", "MEM", "Memphis International Airport", "Memphis"),
+                     Airport("KORD", "ORD", "Chicago O'Hare International Airport", "Chicago")),
+    "JBU611": Route(Airport("KJFK", "JFK", "John F Kennedy International Airport", "New York"),
+                    Airport("KORD", "ORD", "Chicago O'Hare International Airport", "Chicago")),
+    "SKW5521": Route(Airport("KORD", "ORD", "Chicago O'Hare International Airport", "Chicago"),
+                     Airport("KMSP", "MSP", "Minneapolis-St Paul International Airport",
+                             "Minneapolis")),
+    "SWA1423": Route(Airport("KMDW", "MDW", "Chicago Midway International Airport", "Chicago"),
+                     Airport("KBWI", "BWI", "Baltimore/Washington International Airport",
+                             "Baltimore")),
 }
 
 
@@ -116,7 +127,7 @@ class SampleFeed:
 
 
 class SampleRoutes:
-    def get(self, callsign):
+    def get(self, callsign, urgent=True):
         r = ROUTES.get(callsign)
         return ("ok", r) if r else ("none", None)
 
