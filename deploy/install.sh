@@ -61,6 +61,18 @@ if [ -f "$CMDLINE" ] && ! grep -q "vt.global_cursor_default=0" "$CMDLINE"; then
   sudo sed -i '1 s/$/ consoleblank=0 vt.global_cursor_default=0 logo.nologo/' "$CMDLINE"
 fi
 
+echo "== screen"
+# DSI touchscreens (the ribbon-cable kind) are found at boot by
+# display_auto_detect, which Raspberry Pi OS turns on by default. Put it back
+# if it was removed. A screen that still stays dark needs its own line from
+# its instructions, often dtoverlay=vc4-kms-dsi-7inch.
+CONFIG=/boot/firmware/config.txt
+[ -f "$CONFIG" ] || CONFIG=/boot/config.txt
+if [ -f "$CONFIG" ] && ! grep -q "^display_auto_detect=1" "$CONFIG"; then
+  sudo cp "$CONFIG" "$CONFIG.bak"
+  printf '\n[all]\ndisplay_auto_detect=1\n' | sudo tee -a "$CONFIG" >/dev/null
+fi
+
 echo "== SD card protection"
 sudo bash "$APP_DIR/deploy/protect-sd.sh"
 

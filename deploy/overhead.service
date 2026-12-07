@@ -11,7 +11,12 @@ SupplementaryGroups=video render input
 WorkingDirectory=@APP_DIR@
 Environment=PYTHONUNBUFFERED=1
 Environment=PYGAME_HIDE_SUPPORT_PROMPT=1
+# The radar draws straight into /dev/fb0 (radar/gfx/fbdev.py); SDL_VIDEODRIVER
+# only matters with OVERHEAD_DISPLAY=sdl.
 Environment=SDL_VIDEODRIVER=kmsdrm
+# The text console shares /dev/fb0: hide its cursor and stop it blanking the
+# screen after 10 minutes (as root; a failure here doesn't stop the radar)
+ExecStartPre=-+/bin/sh -c 'TERM=linux setterm --cursor off --blank 0 --powerdown 0 >/dev/tty1 </dev/tty1; echo 0 >/sys/class/graphics/fbcon/cursor_blink'
 # radar.guard rolls back an update that keeps failing, then starts the radar
 ExecStart=@APP_DIR@/.venv/bin/python -m radar.guard
 # exiting (including after an update) just restarts the app

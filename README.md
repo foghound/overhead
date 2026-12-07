@@ -1,6 +1,10 @@
 # overhead
 
-A desk display that shows the planes flying near your house, plus the weather radar, styled like an 80s-90s cockpit display (or a Star Trek LCARS PADD). Runs on a Raspberry Pi, most settings are cahnged from another device over wifi, and self-updates.
+A desk display that shows the planes flying near your house, plus the weather radar, styled like an 80s-90s cockpit display (or a Star Trek LCARS PADD). Runs on a Raspberry Pi, most settings are cahnged from another device over wifi, and self-updates. 
+
+![The radar in its cockpit style, showing the sample traffic from --demo](sample-images/cockpit-flight.png)
+
+More screens, in all three styles, are in [sample-images](sample-images/).
 
 ## Table of Contents
 
@@ -10,6 +14,7 @@ A desk display that shows the planes flying near your house, plus the weather ra
 - [Run it on a PC (development)](#run-it-on-a-pc-development)
 - [Screens](#screens)
   - [Styles](#styles)
+  - [The greeting](#the-greeting)
 - [LCARS](#lcars)
   - [LCARS font](#lcars-font)
   - [Stardate](#stardate)
@@ -21,11 +26,11 @@ A desk display that shows the planes flying near your house, plus the weather ra
 ## Install on the Pi
 ### The setup I used
 
-The setup this is built for is a Raspberry Pi 3 A+ with a 5 inch, 1024 x 600 Elecrow touchscreen monitor. Heatsink was added to the Pi to avoid overheating. You'll need HDMI to HDMI and USB-A to USB-C to connect the Pi to the monitor. I'd recommend ribbons over cables but work w/ what you got.
+The setup this is built for is a Raspberry Pi 3 A+ with a Hosyond 5 inch, 800 x 480 IPS DSI touchscreen (capacitive, so pinch works). Heatsink was added to the Pi to avoid overheating. The screen connects w/ a ribbon cable that comes in the box, but you can probz work w/ hdmi and usb. it didn't work for me, the USB was too finicky on the first monitor I tried, but ymmv
 
-The panel is about 237 pixels per inch, so everything is drawn aboout 1.5x what I would do for a standard 800x480 monitor.
+Everything is drawn at 1024 x 600 and shrunk to fit smaller screens, so a 1024 x 600 HDMI touchscreen works too (that's what I started with but the original screen was a lemon).
 
-Case will be 3D printed, I'll add the print file to this repo when it's done. M2.5 screws will be used to assemble.
+Case will be 3D printed, I'll add the print file and schematics to this repo when it's done. M2.5 screws will be used to assemble. 
 
 I'm new at futzing with hardware. If you read this and think the setup sucks, let me know. Happy to list other configs and improve my own. :-)
 
@@ -33,23 +38,28 @@ I'm new at futzing with hardware. If you read this and think the setup sucks, le
 
 * installing a battery for wireless/portability functionality
 * a speaker + sound effects (would be super sick with the LCARS theme)
-* 
+* adding an ADS-B receiver for free data
 
 ### Installation steps
 1. Flash Raspberry Pi OS Lite (32-bit) w/ Raspberry Pi Imager. In its settings, set the hostname (`overhead`), user, Wi-Fi and timezone, and turn on SSH.
-2. Put the heatsink on. Plug the screen's HDMI into the Pi, and its USB-C into the Pi's USB-A (that's touch + power).
+2. Put the heatsink on. W/ the Pi unplugged, connect the screen's ribbon cable to the Pi's DSI port (the slot labeled DISPLAY). If the screen came w/ power jumper wires, put em in the pi's 5V and GND pins. If you're using HDMI, plug in HDMI + USB for touch.
 3. Clone the latest release and install:
 
    ```sh
+   sudo apt install -y git
    git clone https://github.com/foghound/overhead.git ~/overhead
    cd ~/overhead && git checkout "$(git tag -l 'v*' --sort=-v:refname | head -1)"
    ./deploy/install.sh
    sudo reboot
    ```
 
+   DSI screen still dark after the reboot? Add `dtoverlay=vc4-kms-dsi-7inch` to the end of `/boot/firmware/config.txt` (or whatever line your screen's instructions give) and reboot again.
+
+   HDMI screen cut off on one side? The Pi picked the wrong screen mode. Add `video=HDMI-A-1:1024x600@60` (w/ your screen's size) to the end of the line in `/boot/firmware/cmdline.txt`, keeping it all on one line, and reboot.
+
    Private fork? Clone over SSH (`git@github.com:<owner>/overhead.git`) w/ a read-only deploy key: run `ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519` on the Pi, then add `~/.ssh/id_ed25519.pub` under the repo's Settings → Deploy keys.
 
-4. It starts on boot. Tap MENU, scan the QR code w/ your phone, and set your address, a name for the greeting and (optionally) a birthday. Press EXEC. That stuff stays in `settings.json` on the Pi and never goes in git.
+4. It starts on boot. Tap MENU → PHONE SETUP and scan the QR code w/ your phone. On a computer, go to the address shown there and type the access code instead (it works once, for 10 min). Set your address, a name for the greeting and (optionally) a birthday. Press EXEC. That stuff stays in `settings.json` on the Pi and never goes in git.
 
 Logs: `journalctl -u overhead -f`. Restart: `sudo systemctl restart overhead`.
 
@@ -64,10 +74,11 @@ python -m venv .venv
 .venv/Scripts/pip install -r requirements.txt      # Linux/macOS: .venv/bin/pip
 python -m radar --demo --windowed                  # sample traffic + weather, no network
 python -m radar --windowed                         # live data (set the address first)
+python -m radar --demo --windowed --size 800x480   # preview a smaller screen
 python -m radar --demo --screenshot out.png --state aircraft   # flight|aircraft|weather|conditions|menu|boot|wifi|wifi_entry
 ```
 
-The phone page is on port 8080 (the MENU QR code has the address + key). Esc quits, F12 saves a screenshot. In `--demo`, W fakes a Wi-Fi drop, and the fake networks' password is `radar1234`. Settings live in `settings.json` (git ignores it; set `OVERHEAD_DATA_DIR` to move it). Check new screens on the real panel, b/c a monitor shows them way bigger.
+The phone page is on port 8080 (the MENU QR code has the address + key; a computer gets a box for the code shown under it). Esc quits, F12 saves a screenshot. In `--demo`, W fakes a Wi-Fi drop, and the fake networks' password is `radar1234`. Settings live in `settings.json` (git ignores it; set `OVERHEAD_DATA_DIR` to move it). Check new screens on the real panel, b/c a monitor shows them way bigger.
 
 Tests: `pip install pytest`, then `python -m pytest`.
 
@@ -75,7 +86,7 @@ Tests: `pip install pytest`, then `python -m pytest`.
 
 | Button | What it does |
 | --- | --- |
-| TFC | Planes, TCAS style. Hollow diamond = traffic, filled = nearby, amber circle = close, red square = emergency squawk. Tap a plane for its details. Small circles are airports (turn them off on the phone page) |
+| TFC | Planes, TCAS style. Hollow diamond = traffic, filled = nearby, amber circle = close, red square = emergency squawk. Tap a plane for its details. Small circles are airports (turn them off on the phone page). Tap one for its name, longest runway, and the planes on the radar flying to it (INBOUND) or from it (OUTBOUND) |
 | WX | Weather radar in airborne colors (green, yellow, red, magenta). Tap it for current conditions + the next 24 h |
 | RNG ▲ ▼ | Range, 5 to 120 NM. Pinch works too, or Ctrl + scroll on a PC |
 | LOCK | Stays on this screen at this zoom. Tap again to unlock |
@@ -83,13 +94,17 @@ Tests: `pip install pytest`, then `python -m pytest`.
 
 ### Styles
 
-MENU → STYLE switches between three:
+MENU → STYLE switches between three (see them all in [sample-images](sample-images/)):
 
 - Cockpit: the 1988 nav display. ARC shows the 100° the arc faces, ROSE shows all 360°. Pick which way the arc faces on the phone page.
 - Console: a panel of old monitors w/ a phosphor sweep. Tap the lit FLIGHT or WEATHER key to hide the side column. Uses more CPU than the others b/c of the sweep.
 - LCARS: the Star Trek look (more below).
 
 Palettes: Default Neon, Mono Green, Desert Duo, Enterprise and Icing. Planes are colored by type, and red is saved for emergency squawks.
+
+### The greeting
+
+Top left: good morning/afternoon/evening w/ the name from the phone page, happy birthday on the birthday (if set), and holidays from a bunch of traditions (turn any off under HOLIDAYS on the phone page). Islamic dates are estimates, so they can be a day off. Keep an eye out for a few surprises.
 
 ## LCARS
 

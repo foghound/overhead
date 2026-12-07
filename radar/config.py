@@ -20,7 +20,8 @@ LCARS_FONT_NAMES = ("HelveticaLTStd-UltraComp.otf", "lcars.otf", "lcars.ttf")
 
 VERSION_FILE = REPO_DIR / "VERSION"
 
-# The Elecrow panel is 1024x600; the mockups are drawn at exactly this size.
+# Everything is drawn at 1024x600 (the mockups too). Smaller screens, like an
+# 800x480 DSI panel, get each frame shrunk to fit; see App.init_display.
 SCREEN_W = 1024
 SCREEN_H = 600
 

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 import pygame
 
+from .. import units as U
 from ..gfx import draw as D
 
 
@@ -19,6 +20,7 @@ class View:
     screen: str = "flight"            # flight | weather | wifi | power | shutdown
     panel: str = None                 # None | aircraft | conditions | menu
     header: str = ""
+    header_short: str = ""            # the greeting without the name, when the full one won't fit
     tracks: list = field(default_factory=list)
     selected: object = None           # model.Track
     selected_lost: bool = False
@@ -42,6 +44,9 @@ class View:
     locked: bool = False              # LOCK: no screen cycling, no zoom
     side_hidden: bool = False         # Console / LCARS: side column hidden
     airports: list = field(default_factory=list)   # [(code, size, dist NM, bearing)]
+    airport: tuple = None             # (airports.Airport, dist NM, bearing): the airport panel
+    board: object = None              # board.Board: its INBOUND / OUTBOUND lists
+    selected_airport: str = None      # its code, drawn highlighted on the scope
 
 
 @dataclass
@@ -106,6 +111,7 @@ class Layout:
     """Interface. Actions returned by hit_test():
     ("key", name) name in TFC WX RNG_UP RNG_DN LOCK MENU
     ("select", hex) | ("close",) | ("conditions",) | ("menu", item) | ("page",)
+    ("airport", code) | ("tab", index)
     ("wifi_net", ssid) | ("wifi_forget", ssid) | ("kbd", key)
     """
 
@@ -122,20 +128,129 @@ class Layout:
 AIRPORT_SCALE = {"large": 1.0, "medium": 0.8, "small": 0.6}
 
 
-def airport_symbols(frame, airports, xy, color, r, clip, taken, width=1):
+def airport_symbols(frame, airports, xy, color, r, clip, taken, width=1, selected=None,
+                    sel_color=None):
     """Airports as hollow circles (like a nav display). Planes come first:
-    an airport under a plane or its label is skipped until it moves on.
-    Returns [(code, x, y, radius)] for airport_labels()."""
+    an airport under a plane or its label is skipped until it moves on,
+    except the selected one, which is always drawn, in sel_color.
+    Returns [(code, x, y, radius)] for airport_labels() and tapping."""
     out = []
     for code, size, dist, bearing in airports:
         x, y = xy(dist, bearing)
         rr = max(3.0, r * AIRPORT_SCALE.get(size, 0.6))
         box = pygame.Rect(round(x - rr - 1), round(y - rr - 1), round(2 * rr + 2), round(2 * rr + 2))
-        if not clip.contains(box) or box.collidelist(taken) >= 0:
+        chosen = code == selected
+        if not clip.contains(box) or (box.collidelist(taken) >= 0 and not chosen):
             continue
-        D.arc(frame, color, x, y, rr, 0, 360, width)
+        if chosen:
+            D.arc(frame, sel_color or color, x, y, rr + 1, 0, 360, width + 1)
+            D.arc(frame, sel_color or color, x, y, rr * 0.35, 0, 360, width + 1)
+        else:
+            D.arc(frame, color, x, y, rr, 0, 360, width)
         taken.append(box)
         out.append((code, x, y, rr))
+    return out
+
+
+def nearest(points, pos, radius):
+    """The key of the point nearest pos within radius: points are (key, x, y, ...)."""
+    best, best_d = None, radius
+    for key, x, y, *_ in points:
+        d = ((x - pos[0]) ** 2 + (y - pos[1]) ** 2) ** 0.5
+        if d < best_d:
+            best, best_d = key, d
+    return best
+
+
+# ---------------------------------------------------------------- airport panel
+AIRPORT_TABS = ("INBOUND", "OUTBOUND")
+
+
+def airport_facts(v):
+    """What the airport panel says about the airport itself."""
+    ap, dist, brg = v.airport
+    units = v.settings["units"]
+    rwy = "---"
+    if ap.runways:
+        ident, length = ap.runways[0]
+        rwy = f"{ident} {U.altitude(length, units)}"
+    return {
+        "code": ap.code,
+        "name": ap.name.upper() or ap.code,
+        "city": ap.city or "---",
+        "where": f"{U.distance(dist, units)} {round(brg) % 360:03d}°",
+        "elev": "---" if ap.elev is None else U.altitude(ap.elev, units),
+        "rwy": rwy,
+    }
+
+
+def board_rows(v):
+    """(tab, [(hex, callsign, from/to, distance, altitude)], (n inbound, n outbound))."""
+    b = v.board
+    units = v.settings["units"]
+    tab = v.panel_page % 2
+    rows = ((b.inbound, b.outbound)[tab] if b else [])
+    out = [(r.track.hex, r.track.ac.label, r.other, U.distance(r.gap_nm, units),
+            U.altitude(r.track.ac.alt, units, r.track.ac.on_ground)) for r in rows]
+    counts = (len(b.inbound), len(b.outbound)) if b else (0, 0)
+    return tab, out, counts
+
+
+def board_note(v):
+    b = v.board
+    if b is not None and b.pending:
+        return f"LOOKING UP {b.pending} ROUTE{'S' if b.pending != 1 else ''}"
+    return "ROUTES MAY VARY"
+
+
+def board_empty(v, tab):
+    b = v.board
+    if b is not None and b.pending:
+        return "LOOKING UP ROUTES"
+    return f"NO {AIRPORT_TABS[tab]} TRAFFIC"
+
+
+def fit_header(measure, full, short, room, big, mid, small, wrap=False, cache=None):
+    """How the greeting fits in `room` pixels: (lines, size).
+
+    measure(text, size) gives a width. In order it tries: the full greeting
+    from size `big` down to `mid`; the same without the name (`short`); with
+    `wrap`, the full one and then the short one on two lines, from `mid` down
+    to `small`; and last the short one at `small`, whatever its width.
+    """
+    key = (full, short, room, big, mid, small, wrap)
+    if cache is not None and key in cache:
+        return cache[key]
+    out = None
+    texts = [full] + ([short] if short and short != full else [])
+    for text in texts:
+        for size in range(big, mid - 1, -1):
+            if measure(text, size) <= room:
+                out = ([text], size)
+                break
+        if out:
+            break
+    if out is None and wrap:
+        for text in texts:
+            words = text.split()
+            for size in range(mid, small - 1, -1):
+                best = None
+                for i in range(1, len(words)):
+                    lines = [" ".join(words[:i]), " ".join(words[i:])]
+                    w = max(measure(ln, size) for ln in lines)
+                    if w <= room and (best is None or w < best[0]):
+                        best = (w, lines)
+                if best:
+                    out = (best[1], size)
+                    break
+            if out:
+                break
+    if out is None:
+        out = ([texts[-1]], small)
+    if cache is not None:
+        if len(cache) > 32:
+            cache.clear()
+        cache[key] = out
     return out
 
 

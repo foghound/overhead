@@ -26,7 +26,9 @@ from .. import units as U
 from ..gfx import draw as D
 from ..gfx.text import ADD
 from ..greeting import clock_text
-from .base import MENU_ROWS, Layout, airport_labels, airport_symbols, menu_columns
+from .base import (AIRPORT_TABS, MENU_ROWS, Layout, airport_facts, airport_labels,
+                   airport_symbols, board_empty, board_note, board_rows, fit_header, menu_columns,
+                   nearest)
 from .cockpit import Cockpit, Geom
 
 W, H = config.SCREEN_W, config.SCREEN_H
@@ -121,6 +123,8 @@ class Console(Layout):
         self._cell = (None, None)
         self._buttons = []
         self._hits = []
+        self._ap_hits = []   # (code, x, y, r) of drawn airports
+        self._fit_cache = {}
         self._delegated = False
         self._sweeping = True
         self._geometry(False)
@@ -167,6 +171,8 @@ class Console(Layout):
             return "alert"
         if v.panel == "aircraft" and v.selected is not None:
             return "track"
+        if v.panel == "airport" and v.airport is not None:
+            return "airport"
         if v.screen == "weather":
             return "conditions" if v.panel == "conditions" else "weather"
         return "alert"
@@ -178,7 +184,7 @@ class Console(Layout):
             self._cockpit.render(frame, v)
             return
         self._delegated = False
-        self._buttons, self._hits = [], []
+        self._buttons, self._hits, self._ap_hits = [], [], []
         th = v.theme
         wide = self._wide(v)
         self._geometry(wide)
@@ -204,6 +210,8 @@ class Console(Layout):
             self._cond_now(frame, v)
         elif right == "track":
             self._track(frame, v)
+        elif right == "airport":
+            self._airport_panel(frame, v)
         else:
             self._cond_full(frame, v)
         if right in ("alert", "weather"):
@@ -285,19 +293,21 @@ class Console(Layout):
                             COM_SIZE, th.text, "bold", 2)
         clock.blit(frame, box.right - 18, box.y + 40, "right")
         room = box.w - 36 - clock.width - 24
-        size = COM_SIZE
         k = 0.6 * self.glow_k
         glow = round(10 * min(1.0, self.glow_k + 0.15)) if k else 0
-        t = self.f.text(v.header, size, th.active, "extrabold", 3, glow, k)
-        while t.width > room and size > 18:
-            size -= 1
-            t = self.f.text(v.header, size, th.active, "extrabold", 3 * size / COM_SIZE, glow, k)
-        t.blit(frame, box.x + 18, box.y + 40)
+        lines, size = fit_header(
+            lambda t, sz: self.f.text(t, sz, th.active, "extrabold", 3 * sz / COM_SIZE).width,
+            v.header, v.header_short, room, COM_SIZE, 22, 16, wrap=True, cache=self._fit_cache)
+        ys = (40,) if len(lines) == 1 else (26, 48)
+        for ln, y in zip(lines, ys):
+            self.f.text(ln, size, th.active, "extrabold", 3 * size / COM_SIZE, glow, k).blit(
+                frame, box.x + 18, box.y + y)
         text, role = self._crew_line(v)
-        line = self.f.text(text, 16, self._role(th, role), "bold", 2)
-        if line.width > box.w - 36:
+        small = len(lines) > 1     # two-line greeting: a smaller crew line under it
+        line = None if small else self.f.text(text, 16, self._role(th, role), "bold", 2)
+        if line is None or line.width > box.w - 36:
             line = self.f.text(text, 14, self._role(th, role), "bold", 1)
-        line.blit(frame, box.x + 18, box.y + 67)
+        line.blit(frame, box.x + 18, box.y + (68 if small else 67))
 
     def _crew_line(self, v):
         if v.settings.get("lat") is None:
@@ -308,6 +318,9 @@ class Console(Layout):
             if status == "ok" and route:
                 text += f" · {self._code(route.origin)} TO {self._code(route.dest)}"
             return text, "dim"
+        if v.panel == "airport" and v.airport is not None:
+            f = airport_facts(v)
+            return f"AIRPORT {f['code']} · {f['city']} · {board_note(v)}", "dim"
         if v.screen == "weather":
             parts = []
             c = v.conditions
@@ -442,7 +455,9 @@ class Console(Layout):
         ap_col = D.fade(th.label, 0.4 if sel else 0.75)
         marks = airport_symbols(frame, v.airports,
                                 lambda d, b: D.polar(cx, cy, d / rng * r, b), ap_col,
-                                self.AIRPORT_R, clip.inflate(-8, -8), taken)
+                                self.AIRPORT_R, clip.inflate(-8, -8), taken,
+                                selected=v.selected_airport, sel_color=th.warn)
+        self._ap_hits = marks
         if not sel:
             airport_labels(frame, marks, lambda code: self._airport_text(code, ap_col), taken,
                            clip.inflate(-8, -8))
@@ -661,6 +676,46 @@ class Console(Layout):
                 self.f.text(value, 24, col, "bold", 1).blit(frame, x, y + 27)
         self._button(frame, pygame.Rect(x0, box.bottom - 68, x1 - x0, 54), "CLOSE", ("close",))
 
+    # ------------------------------------------------------------------ APT-2
+    def _airport_panel(self, frame, v):
+        th = v.theme
+        self._engrave(frame, "APT-2 · SELECTED AIRPORT", TALL)
+        box = inner(TALL)
+        x0, x1, xc = box.x + 16, box.right - 16, box.x + 150
+        rule = D.fade(th.active, 0.28)
+        from ..data.routes import short_airport_name
+        f = airport_facts(v)
+        self.f.text(f["code"], 36, th.warn, "extrabold", 2).blit(frame, x0, box.y + 49)
+        self.f.text(f["where"], 15, th.dim, "bold", 1).blit(frame, x1, box.y + 49, "right")
+        pygame.draw.line(frame, rule, (x0, box.y + 70), (x1, box.y + 70))
+        self.f.text(short_airport_name(f["name"], 24), 18, th.text, "bold", 1).blit(
+            frame, x0, box.y + 98)
+        self.f.text(f["city"], 14, th.dim, "bold", 2).blit(frame, x0, box.y + 121)
+        for x, label, value in ((x0, "ELEV", f["elev"]), (xc, "LONGEST RWY", f["rwy"])):
+            self.f.text(label, 14, th.dim, "bold", 2).blit(frame, x, box.y + 152)
+            self.f.text(value, 19, th.text, "bold", 1).blit(frame, x, box.y + 177)
+        tab, rows, counts = board_rows(v)
+        x = x0
+        for i, name in enumerate(AIRPORT_TABS):
+            on = i == tab
+            t = self.f.text(f"{name} {counts[i]}", 17, th.active if on else th.dim, "bold", 2)
+            r = t.blit(frame, x, box.y + 220)
+            if on:
+                pygame.draw.line(frame, th.active, (r.x, box.y + 227), (r.right, box.y + 227), 2)
+            self._buttons.append((r.inflate(20, 28), ("tab", i)))
+            x = r.right + 28
+        pygame.draw.line(frame, rule, (x0, box.y + 234), (x1, box.y + 234))
+        if not rows:
+            self.f.text(board_empty(v, tab), 15, th.dim, "bold", 2).blit(frame, x0, box.y + 264)
+        for i, (hx, cs, other, gap, alt) in enumerate(rows[:4]):
+            y = box.y + 259 + i * 26
+            self.f.text(cs, 17, th.text, "bold", 1).blit(frame, x0, y)
+            self.f.text(other, 17, th.active, "bold", 1).blit(frame, x0 + 104, y)
+            self.f.text(gap, 15, th.dim, "bold", 1).blit(frame, x0 + 160, y)
+            self.f.text(alt, 15, th.text, "bold", 1).blit(frame, x1, y, "right")
+            self._buttons.append((pygame.Rect(x0 - 6, y - 19, x1 - x0 + 12, 26), ("select", hx)))
+        self._button(frame, pygame.Rect(x0, box.bottom - 68, x1 - x0, 54), "CLOSE", ("close",))
+
     # ------------------------------------------------------------------ CUR-2 / FCST-3
     def _cond_now(self, frame, v):
         th, units = v.theme, v.settings["units"]
@@ -800,6 +855,10 @@ class Console(Layout):
         self.f.text(sub[0], 13, th.dim, "bold", 3).blit(frame, x_text, y_qr + 150)
         self.f.text(sub[1], 19 if page == "about" else 16, th.active, "bold", 1).blit(
             frame, x_text, y_qr + 178)
+        if page == "phone" and m.get("pair_code"):
+            self.f.text("ACCESS CODE", 13, th.dim, "bold", 3).blit(frame, x_text, y_qr + 214)
+            self.f.text(m["pair_code"], 26, th.warn, "extrabold", 3).blit(frame, x_text,
+                                                                         y_qr + 246)
         self.f.text(foot[0], 15, foot[1], "regular", 1).blit(frame, x0, box.bottom - 84)
         self._button(frame, pygame.Rect(x0, box.bottom - 64, 220, 52), "RETURN",
                      ("menu", "back"))
@@ -850,4 +909,7 @@ class Console(Layout):
                 best, best_d = hx, d
         if best:
             return ("select", best)
+        code = nearest(self._ap_hits, pos, TAP_RADIUS * 0.75)   # planes win a close call
+        if code:
+            return ("airport", code)
         return ("close",) if v.panel else None

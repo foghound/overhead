@@ -69,6 +69,13 @@ h1{margin:0;font-size:22px;font-weight:800;letter-spacing:3px;color:#3DFF9A;text
 </div>
 </details>
 
+<details class="pg" id="sec_holidays"><summary class="t">HOLIDAYS<span class="sum" id="sum_holidays"></span></summary>
+<div class="body">
+<div class="note" style="font-size:12px;font-weight:700;color:#46D2FF">GREET ON</div>
+<div id="holidays"></div>
+</div>
+</details>
+
 <details class="pg" id="sec_location"><summary class="t">LOCATION<span class="sum" id="sum_location"></span></summary>
 <div class="body">
 <label class="lab">HOME ADDRESS<input class="in" id="address" placeholder="STREET, CITY, STATE" autocomplete="street-address"></label>
@@ -241,6 +248,13 @@ function render() {
     row.innerHTML = `<label for="f_${k}">${FILTER_NAMES[k] || k.toUpperCase()}</label><input id="f_${k}" type="checkbox">`;
     f.appendChild(row); $("f_" + k).checked = !!s.filters[k];
   }
+  const h = $("holidays"); h.innerHTML = "";
+  for (const [k, label] of meta.holidays) {
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = `<label for="h_${k}"></label><input id="h_${k}" type="checkbox">`;
+    row.firstChild.textContent = label;
+    h.appendChild(row); $("h_" + k).checked = (s.holidays || {})[k] !== false;
+  }
   for (const k of ["squawk_show_all","squawk_vfr","sleep_enabled","auto_dim","pixel_shift"]) $(k).checked = s[k];
   $("squawk_highlight").value = (s.squawk_highlight || []).join(", ");
   $("sleep_time").value = s.sleep_time; $("wake_time").value = s.wake_time;
@@ -263,6 +277,8 @@ function summaries() {
     "LCARS " + (meta.lcars_palettes.find(t => t[0] === v.lcars_palette) || [0, ""])[1] :
     (meta.themes.find(t => t[0] === v.theme) || [0, v.theme])[1];
   set("display", `${theme} · ${(v.view || "").toUpperCase()} · GLOW ${(v.glow || "").toUpperCase()}`);
+  const hon = Object.values(v.holidays).filter(Boolean).length;
+  set("holidays", hon === meta.holidays.length ? "ALL ON" : `${hon} OF ${meta.holidays.length} ON`);
   const on = Object.values(v.filters).filter(Boolean).length;
   set("traffic", `${on} OF ${meta.filters.length} TYPES SHOWN`);
   const sq = [v.squawk_show_all ? "ALL CODES" : "", !v.squawk_show_all && v.squawk_vfr ? "1200" : "",
@@ -286,6 +302,11 @@ function openFor(field) {  // open the section that holds a form field
 const sections = () => document.querySelectorAll("details.pg");
 $("openall").onclick = () => sections().forEach(d => d.open = true);
 $("closeall").onclick = () => sections().forEach(d => d.open = false);
+// Phones show a number pad for the birthday, which has no slash: add it as they type.
+$("birthday").addEventListener("input", e => {
+  const d = e.target.value.replace(/\D/g, "").slice(0, 4);
+  e.target.value = d.length > 2 ? d.slice(0, 2) + "/" + d.slice(2) : d;
+});
 for (const ev of ["input", "change", "click"]) document.addEventListener(ev, () => { if (meta.filters) summaries(); });
 
 function showUpdate(u) {
@@ -296,13 +317,15 @@ function showUpdate(u) {
 function collect() {
   const filters = {};
   for (const k of meta.filters) filters[k] = $("f_" + k).checked;
+  const holidays = {};
+  for (const [k] of meta.holidays) holidays[k] = $("h_" + k).checked;
   return {
     name: $("name").value, birthday: $("birthday").value, greeting: $("greeting").checked,
     address: $("address").value,
     range_nm: +picked("range_nm"), style: picked("style"), theme: picked("theme"),
     lcars_palette: picked("lcars_palette"),
     view: picked("view"), arc_heading: +picked("arc_heading"), refresh_s: +picked("refresh_s"),
-    units: picked("units"), clock: picked("clock"), glow: picked("glow"), scanlines: $("scanlines").checked, filters,
+    units: picked("units"), clock: picked("clock"), glow: picked("glow"), scanlines: $("scanlines").checked, filters, holidays,
     squawk_show_all: $("squawk_show_all").checked, squawk_vfr: $("squawk_vfr").checked,
     squawk_highlight: $("squawk_highlight").value,
     sleep_enabled: $("sleep_enabled").checked, sleep_time: $("sleep_time").value,

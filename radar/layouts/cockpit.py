@@ -18,7 +18,9 @@ from .. import units as U
 from ..gfx import draw as D
 from ..gfx.text import ADD
 from ..greeting import clock_text
-from .base import airport_labels, airport_symbols, MENU_ROWS, Layout, menu_columns
+from .base import (AIRPORT_TABS, MENU_ROWS, Layout, airport_facts, airport_labels,
+                   airport_symbols, board_empty, board_note, board_rows, fit_header, menu_columns,
+                   nearest)
 from .power_page import PowerPage, power_softkeys
 from .wifi_page import WifiPage, wifi_softkeys
 
@@ -53,6 +55,12 @@ class Geom:
 
     def pos(self, bearing, dist, rng):
         return D.polar(self.cx, self.cy, dist / rng * self.r, bearing - self.heading)
+
+    def heading_box(self):
+        """The box with the heading in it, just above the scale."""
+        box = pygame.Rect(0, 0, round(54 * self.ts), round(24 * self.ts))
+        box.midbottom = (round(self.cx), round(self.top - 20 * self.s))
+        return box
 
     @property
     def top(self):
@@ -92,9 +100,12 @@ class Cockpit(Layout, WifiPage, PowerPage):
         self.glow_k = GLOW_LEVELS["soft"]   # set by the app from settings each frame
         self._scale_cache = {}
         self._wx_cache = {}
+        self._fit_cache = {}
+        self._sub_y = 81          # the line under the greeting (lower when it takes two)
         self._key_cache = {}
         self._sprite_cache = {}
         self._hits = []       # (hex, x, y) of drawn aircraft
+        self._ap_hits = []    # (code, x, y, r) of drawn airports
         self._scale_rects = []  # where the scale's numbers are (labels avoid them)
         self._buttons = []    # (rect, action)
         self._qr_cache = {}
@@ -134,6 +145,7 @@ class Cockpit(Layout, WifiPage, PowerPage):
             frame.blit(self._wx_layer(g, v.wx_radar, th, rng), (0, 0))
         frame.blit(self._scale_layer(g, th, rng), (0, 0), special_flags=ADD)
         drawn = 0
+        self._ap_hits = []
         if v.screen == "flight":
             drawn = self._draw_traffic(frame, v, g, rng)
         else:
@@ -143,6 +155,8 @@ class Cockpit(Layout, WifiPage, PowerPage):
             self._draw_status(frame, v)
         elif v.panel == "aircraft":
             self._panel_aircraft(frame, v)
+        elif v.panel == "airport":
+            self._panel_airport(frame, v)
         elif v.panel == "conditions":
             self._panel_conditions(frame, v)
         elif v.panel == "menu":
@@ -206,8 +220,7 @@ class Cockpit(Layout, WifiPage, PowerPage):
                 surf, px - 5 * g.ts, py + 6 * g.ts, "right"))
         # heading box + bug
         top = g.top
-        box = pygame.Rect(0, 0, round(54 * g.ts), round(24 * g.ts))
-        box.midbottom = (round(cx), round(top - 20 * s))
+        box = g.heading_box()
         pygame.draw.rect(surf, sc, box, max(1, round(2 * s)))
         self.f.text(f"{hdg:03d}", 14 * g.ts, sc, "extrabold").blit_middle(surf, cx, box.centery,
                                                                            "center")
@@ -323,7 +336,9 @@ class Cockpit(Layout, WifiPage, PowerPage):
                 it["labels"] = self._place_labels(it, taken, g, s)
         ap_col = D.fade(th.label, 0.45 if detail else 0.8)
         marks = airport_symbols(frame, v.airports, lambda d, b: g.pos(b, d, rng), ap_col,
-                                8 * s, g.clip, taken, max(1, round(1.5 * s)))
+                                8 * s, g.clip, taken, max(1, round(1.5 * s)),
+                                v.selected_airport, th.selected)
+        self._ap_hits = marks
         for it in items:  # symbols in z-order (alerts last, on top)
             if it["t"].threat != "emergency" or v.flash_on:
                 self._blit_sprite(frame, it["shape"], it["col"], s, it["x"], it["y"])
@@ -442,22 +457,29 @@ class Cockpit(Layout, WifiPage, PowerPage):
         self._sub_header(frame, th, sub)
 
     def _sub_header(self, frame, th, text, role="label"):
-        self.f.text(text, 18, self._role(th, role), "bold", 2).blit(frame, 28, 81)
+        self.f.text(text, 18, self._role(th, role), "bold", 2).blit(frame, 28, self._sub_y)
 
     def _header_text(self, frame, v, max_w=560):
         """Greeting top left, the time top right (the arc's heading box sits
-        between them)."""
+        between them). A long greeting shrinks, then drops the name, then
+        takes two lines."""
         th = v.theme
         self.f.text(clock_text(v.clock, v.settings.get("clock", "24"), v.clock_ok),
                     HEADER_SIZE, th.text, "bold", 2).blit(frame, STATUS_X, 51, "right")
         room = max_w
-        size = HEADER_SIZE
+        if v.screen in ("flight", "weather"):
+            box = self.geom(v).heading_box()
+            if box.top < 86:             # full-screen scale: the box is up here too
+                room = min(room, box.left - 28 - 16)
         glow, k = round(10 * min(1.0, self.glow_k + 0.15)), 0.6 * self.glow_k
-        t = self.f.text(v.header, size, th.active, "extrabold", 2, glow if k else 0, k)
-        while t.width > room and size > 18:
-            size -= 1
-            t = self.f.text(v.header, size, th.active, "extrabold", 2, glow if k else 0, k)
-        t.blit(frame, 28, 51)
+        lines, size = fit_header(
+            lambda t, sz: self.f.text(t, sz, th.active, "extrabold", 2).width,
+            v.header, v.header_short, room, HEADER_SIZE, 22, 16, wrap=True,
+            cache=self._fit_cache)
+        ys = (51,) if len(lines) == 1 else (38, 62)
+        for line, y in zip(lines, ys):
+            self.f.text(line, size, th.active, "extrabold", 2, glow if k else 0, k).blit(frame, 28, y)
+        self._sub_y = 81 if len(lines) == 1 else 86
 
     def _role(self, th, role):
         return getattr(th, role, th.dim)
@@ -574,6 +596,48 @@ class Cockpit(Layout, WifiPage, PowerPage):
         note = {"ok": "ROUTE MAY VARY", "pending": "LOOKING UP ROUTE"}.get(status,
                                                                          "ROUTE UNAVAILABLE")
         self.f.text(note, 15, th.grey, "regular", 2).blit(frame, PX1, PANEL.bottom - 22, "right")
+
+    def _panel_airport(self, frame, v):
+        """The airport: name, where it is, its longest runway, then the planes
+        on the radar flying to it (INBOUND) or from it (OUTBOUND)."""
+        th = v.theme
+        self._panel_frame(frame, th)
+        if v.airport is None:
+            self._title(frame, th, "NO AIRPORT")
+            self._return_key(frame, th)
+            return
+        from ..data.routes import short_airport_name
+        f = airport_facts(v)
+        self._title(frame, th, f["code"], f["city"])
+        self.f.text(short_airport_name(f["name"], 30), 22, th.selected, "bold", 1).blit(
+            frame, PX0, 172)
+        self._label_text(frame, th, f"ELEV {f['elev']}", PX0, 204)
+        self._label_text(frame, th, f["where"], PX1, 204, "right")
+        self._label_text(frame, th, f"RWY {f['rwy']}", PX0, 228)
+        tab, rows, counts = board_rows(v)
+        x = PX0
+        for i, name in enumerate(AIRPORT_TABS):
+            on = i == tab
+            t = self.f.text(f"{name} {counts[i]}", 19, th.active if on else th.label, "bold", 2)
+            r = t.blit(frame, x, 270)
+            if on:
+                pygame.draw.line(frame, th.active, (r.x, 278), (r.right, 278), 2)
+            self._buttons.append((r.inflate(24, 30), ("tab", i)))
+            x = r.right + 36
+        pygame.draw.line(frame, th.panel_border, (PX0, 286), (PX1, 286))
+        if not rows:
+            self.f.text(board_empty(v, tab), 17, th.faint, "bold", 2).blit(frame, PX0, 322)
+        for i, (hx, cs, other, gap, alt) in enumerate(rows[:5]):
+            y = 316 + i * 30
+            self.f.text(cs, 20, th.text, "bold", 1).blit(frame, PX0, y)
+            self.f.text(other, 20, th.selected, "bold", 1).blit(frame, PX0 + 132, y)
+            self.f.text(gap, 18, th.label, "regular", 1).blit(frame, PX0 + 200, y)
+            self.f.text(alt, 18, th.active, "bold", 1).blit(frame, PX1, y, "right")
+            self._buttons.append((pygame.Rect(PX0 - 8, y - 22, PX1 - PX0 + 16, 30),
+                                  ("select", hx)))
+        self._return_key(frame, th)
+        self.f.text(board_note(v), 15, th.grey, "regular", 2).blit(frame, PX1, PANEL.bottom - 22,
+                                                                   "right")
 
     def _panel_conditions(self, frame, v):
         th, units = v.theme, v.settings["units"]
@@ -734,6 +798,10 @@ class Cockpit(Layout, WifiPage, PowerPage):
         if url:
             self._label_text(frame, th, "OR GO TO", x_text, y_qr + 130)
             self.f.text(url, 15, th.text, "bold", 0).blit(frame, x_text, y_qr + 154)
+        if m.get("pair_code"):
+            self._label_text(frame, th, "ACCESS CODE", x_text, y_qr + 190)
+            self.f.text(m["pair_code"], 26, th.active, "extrabold", 3).blit(frame, x_text,
+                                                                           y_qr + 222)
         self.f.text(m.get("home", ""), 15, m.get("home_color") or th.grey, "regular", 1).blit(
             frame, PX0, 420)
         self._return_key(frame, th, action=("menu", "back"))
@@ -813,7 +881,7 @@ class Cockpit(Layout, WifiPage, PowerPage):
         k = 0.65 * self.glow_k
         glow = round(12 * min(1.0, self.glow_k + 0.15)) if k else 0
         size = 54
-        while size > 30 and self.f.text(b.greeting, size, th.active, "extrabold", 4).width > W - 2 * x - 40:
+        while size > 26 and self.f.text(b.greeting, size, th.active, "extrabold", 4).width > W - 2 * x - 40:
             size -= 2
         t = self.f.text(shown, size, th.active, "extrabold", 4, glow, k)
         gy = 410
@@ -849,6 +917,9 @@ class Cockpit(Layout, WifiPage, PowerPage):
                     best, best_d = hx, d
             if best:
                 return ("select", best)
+            code = nearest(self._ap_hits, pos, TAP_RADIUS * 0.75)   # planes win a close call
+            if code:
+                return ("airport", code)
             return ("close",) if v.panel else None
         if v.screen == "weather":
             return ("close",) if v.panel else ("conditions",)

@@ -1,6 +1,21 @@
-"""Picks the greeting: birthday, then holiday, then time of day."""
+"""Picks the greeting: birthday, an update, the day's holidays and messages,
+now-and-then extras, then the time of day.
+
+Holidays can each be turned off on the phone page (setting "holidays":
+{id: False}). The equality and Election Day messages, the travel-season
+and after-update lines and the fun ones can't.
+
+Every choice depends only on the date and the hour, so the greeting holds
+still for the hour and changes on the hour; a day with several messages
+takes turns through them.
+"""
 
 import datetime as dt
+import functools
+import hashlib
+import re
+import warnings
+from dataclasses import dataclass
 
 try:  # optional; works offline
     import holidays as _holidays
@@ -12,17 +27,117 @@ try:
 except ImportError:  # pragma: no cover
     _easter = None
 
-# Official holiday names (from the `holidays` package) we greet for.
-# Anything not listed falls through to the time-of-day greeting.
-HOLIDAY_GREETINGS = {
-    "New Year's Day": "HAPPY NEW YEAR",
-    "Independence Day": "HAPPY 4TH OF JULY",
-    "Thanksgiving": "HAPPY THANKSGIVING",
-    "Thanksgiving Day": "HAPPY THANKSGIVING",
-    "Christmas Day": "MERRY CHRISTMAS",
-    "Veterans Day": "HAPPY VETERANS DAY",
-    "Labor Day": "HAPPY LABOR DAY",
+
+# (id, name on the phone page, greeting), in calendar order. The greeting
+# gets ", NAME" after it.
+HOLIDAYS = [
+    ("new_year", "NEW YEAR'S DAY", "HAPPY NEW YEAR"),
+    ("lunar_new_year", "LUNAR NEW YEAR", "HAPPY LUNAR NEW YEAR"),
+    ("valentines", "VALENTINE'S DAY", "HAPPY VALENTINE'S DAY"),
+    ("ramadan", "RAMADAN", "RAMADAN MUBARAK"),
+    ("holi", "HOLI", "HAPPY HOLI"),
+    ("st_patricks", "ST. PATRICK'S DAY", "HAPPY ST. PATRICK'S DAY"),
+    ("nowruz", "NOWRUZ", "HAPPY NOWRUZ"),
+    ("eid_al_fitr", "EID AL-FITR", "EID MUBARAK"),
+    ("passover", "PASSOVER", "HAPPY PASSOVER"),
+    ("easter", "EASTER", "HAPPY EASTER"),
+    ("vesak", "VESAK", "HAPPY VESAK"),
+    ("mothers_day", "MOTHER'S DAY", "HAPPY MOTHER'S DAY"),
+    ("eid_al_adha", "EID AL-ADHA", "EID MUBARAK"),
+    ("fathers_day", "FATHER'S DAY", "HAPPY FATHER'S DAY"),
+    ("independence", "4TH OF JULY", "HAPPY 4TH OF JULY"),
+    ("labor_day", "LABOR DAY", "HAPPY LABOR DAY"),
+    ("rosh_hashanah", "ROSH HASHANAH", "SHANAH TOVAH"),
+    ("yom_kippur", "YOM KIPPUR", "G'MAR CHATIMAH TOVAH"),
+    ("halloween", "HALLOWEEN", "HAPPY HALLOWEEN"),
+    ("diwali", "DIWALI", "HAPPY DIWALI"),
+    ("veterans", "VETERANS DAY", "HONORING VETERANS TODAY"),
+    ("thanksgiving", "THANKSGIVING", "HAPPY THANKSGIVING"),
+    ("hanukkah", "HANUKKAH", "HAPPY HANUKKAH"),
+    ("christmas_eve", "CHRISTMAS EVE", "MERRY CHRISTMAS EVE"),
+    ("christmas", "CHRISTMAS", "MERRY CHRISTMAS"),
+    ("kwanzaa", "KWANZAA", "HAPPY KWANZAA"),
+    ("new_years_eve", "NEW YEAR'S EVE", "HAPPY NEW YEAR'S EVE"),
+]
+HOLIDAY_IDS = [h[0] for h in HOLIDAYS]
+HOLIDAY_TEXT = {h[0]: h[2] for h in HOLIDAYS}
+
+# Public holidays, by their official name in the holiday country's calendar.
+PUBLIC_NAMES = {
+    "New Year's Day": "new_year",
+    "Thanksgiving": "thanksgiving",
+    "Thanksgiving Day": "thanksgiving",
+    "Christmas Day": "christmas",
+    "Veterans Day": "veterans",
+    "Labor Day": "labor_day",
 }
+
+# Holidays on other calendars (Hebrew, Islamic, Chinese, Hindu, Buddhist,
+# Persian), dated by the `holidays` package from a country that observes them:
+# id -> (country, categories, official name, every day or only the first).
+# Islamic dates are estimates: the month starts when the new moon is seen,
+# so a day either way is possible.
+WORLD = {
+    "ramadan": ("MV", None, "First Day of Ramadan", "month"),   # to the day before Eid
+    "lunar_new_year": ("SG", None, "Chinese New Year", "first"),
+    "holi": ("IN", None, "Holi", "first"),
+    "nowruz": ("IR", None, "Nowruz", "first"),
+    "eid_al_fitr": ("TR", None, "Eid al-Fitr", "first"),
+    "passover": ("IL", None, "Pesach", "first"),
+    "vesak": ("SG", None, "Vesak Day", "first"),
+    "eid_al_adha": ("TR", None, "Eid al-Adha", "first"),
+    "rosh_hashanah": ("IL", None, "Rosh Hashanah", "all"),
+    "yom_kippur": ("IL", None, "Yom Kippur", "all"),
+    "diwali": ("IN", None, "Diwali", "first"),
+    "hanukkah": ("IL", ("school",), "Hanukkah", "all"),   # all eight days
+}
+
+# Long holidays get several greetings, taking turns through the day.
+# {day} is which day of the holiday it is.
+LONG = {
+    "hanukkah": ("HAPPY HANUKKAH, {name}", "CHAG SAMEACH, {name}", "DAY {day} OF HANUKKAH",
+                 "HAPPY FESTIVAL OF LIGHTS", "SPIN THE DREIDEL!", "PASS THE LATKES!"),
+    # no day count for Ramadan: its start is an estimate (moon sighting), and
+    # communities can begin a day apart
+    "ramadan": ("RAMADAN MUBARAK, {name}", "RAMADAN KAREEM, {name}",
+                "WISHING YOU A BLESSED RAMADAN"),
+}
+# A month is long to give up good morning for: these take turns with the
+# usual greeting instead of replacing it.
+SHARES_THE_DAY = {"ramadan"}
+
+# Days with their own messages; these can't be turned off.
+EQUALITY = ("STAND UP FOR EQUALITY IN YOUR COMMUNITY!", "SUPPORT MARGINALIZED CREATORS!")
+VOTE = ("DON'T FORGET TO VOTE!", "MAKE YOUR VOICE HEARD, {name}!", "I VOTED!")
+TRAVEL = "NOW WITH MORE AIRPLANES!"
+UPDATED = "NOW WITH FEWER BUGS!"
+UPDATED_FOR = dt.timedelta(hours=1)
+FUN = (
+    "MOSTLY BUG FREE!",
+    "100% WALNUT FREE!",
+    "BEAM ME UP!",
+    "0% SUGAR!",
+    "FAT-FREE!",
+    "MY MOM SAID IT'S NEAT!",
+    "SUPPORT YOUR LOCAL DEV!",
+    "AWESOME!",
+    "SPECTACULAR!",
+    "TOTALLY RAD!",
+    "MESSAGE LOADING. . .",
+    "NOW WITH FEWER KLINGONS!",
+    "NOW WITH MORE VULCANS!",
+    "DON'T BLAME THE ENGINEER!",
+    "HOME-COOKED CODE!",
+)
+TRAVEL_ODDS = 6    # in the travel seasons, about 1 hour in 6
+FUN_ODDS = 12      # all year, about 1 hour in 12 (2 a day)
+
+
+@dataclass(frozen=True)
+class Greeting:
+    text: str      # with the name, if this kind takes one
+    short: str     # without the name (when the full one doesn't fit)
+    kind: str      # birthday | update | holiday | special | travel | fun | time
 
 
 def _nth_weekday(year, month, weekday, n):
@@ -31,41 +146,152 @@ def _nth_weekday(year, month, weekday, n):
     return d + dt.timedelta(weeks=n - 1)
 
 
-def custom_holidays(year):
-    """Days the `holidays` package doesn't cover as public holidays."""
-    out = {
-        dt.date(year, 12, 24): "MERRY CHRISTMAS EVE",
-        dt.date(year, 12, 31): "HAPPY NEW YEAR'S EVE",
-        dt.date(year, 10, 31): "HAPPY HALLOWEEN",
-        dt.date(year, 2, 14): "HAPPY VALENTINE'S DAY",
-        dt.date(year, 3, 17): "HAPPY ST. PATRICK'S DAY",
-        _nth_weekday(year, 6, 6, 3): "HAPPY FATHER'S DAY",   # third Sunday of June
-    }
+def thanksgiving(year):
+    return _nth_weekday(year, 11, 3, 4)          # fourth Thursday of November
+
+
+def election_day(year):
+    """US: the Tuesday after the first Monday in November."""
+    return _nth_weekday(year, 11, 0, 1) + dt.timedelta(days=1)
+
+
+@functools.lru_cache(maxsize=64)
+def _calendar(country, year, categories=None):
+    kw = {"years": year}
+    if categories:
+        kw["categories"] = categories
+    with warnings.catch_warnings():     # "only available from 2001 to 2035": then it's skipped
+        warnings.simplefilter("ignore")
+        try:
+            return _holidays.country_holidays(country, language="en_US", **kw)
+        except TypeError:            # an older `holidays` without `language`
+            return _holidays.country_holidays(country, **kw)
+
+
+def _named(cal, name):
+    """Dates whose holiday names include `name` (also '... (estimated)', but
+    not '... (observed)')."""
+    out = []
+    for d, names in cal.items():
+        if name in (re.sub(r"\s*\(estimated\)$", "", n.strip()) for n in str(names).split(";")):
+            out.append(d)
+    return sorted(out)
+
+
+def _runs(dates):
+    """Consecutive days grouped: [[d1, d2, ...], ...]."""
+    runs = []
+    for d in sorted(set(dates)):
+        if runs and d - runs[-1][-1] == dt.timedelta(days=1):
+            runs[-1].append(d)
+        else:
+            runs.append([d])
+    return runs
+
+
+def _world_runs(hid, year):
+    """The holiday's runs of days that touch `year` (looking at the years
+    either side too, so Hanukkah over New Year's still counts its days)."""
+    cc, cats, name, which = WORLD[hid]
+    dates = []
+    for y in (year - 1, year, year + 1):
+        dates += _named(_calendar(cc, y, cats), name)
+    if which == "month":            # Ramadan: from its first day to the day before Eid
+        eids = [r[0] for r in _world_runs("eid_al_fitr", year)] + \
+               [r[0] for r in _world_runs("eid_al_fitr", year + 1)]
+        runs = []
+        for start in sorted(set(dates)):
+            end = min((e for e in eids if e > start), default=None)
+            if end is None or (end - start).days > 30:
+                end = start + dt.timedelta(days=30)      # no Eid found: a month
+            runs.append([start + dt.timedelta(days=i) for i in range((end - start).days)])
+    else:
+        runs = _runs(dates)
+        if which == "first":
+            runs = [r[:1] for r in runs]
+    return [r for r in runs if any(d.year == year for d in r)]
+
+
+@functools.lru_cache(maxsize=8)
+def _year(year, country="US"):
+    """({date: [holiday ids]}, {(date, id): day of the holiday}) for one year."""
+    out, nums = {}, {}
+
+    def add(day, hid, n=1):
+        if day.year != year:
+            return
+        out.setdefault(day, [])
+        if hid not in out[day]:
+            out[day].append(hid)
+        nums[(day, hid)] = n
+
+    add(dt.date(year, 2, 14), "valentines")
+    add(dt.date(year, 3, 17), "st_patricks")
+    add(_nth_weekday(year, 5, 6, 2), "mothers_day")      # second Sunday of May
+    add(_nth_weekday(year, 6, 6, 3), "fathers_day")      # third Sunday of June
+    add(dt.date(year, 10, 31), "halloween")
+    add(dt.date(year, 12, 24), "christmas_eve")
+    add(dt.date(year, 12, 26), "kwanzaa")
+    add(dt.date(year, 12, 31), "new_years_eve")
     if _easter is not None:
-        out[_easter(year)] = "HAPPY EASTER"
-    return out
-
-
-def holiday_greeting(day, country="US"):
-    custom = custom_holidays(day.year)
-    if day in custom:
-        return custom[day]
+        add(_easter(year), "easter")
     if _holidays is None:
-        return None
+        add(dt.date(year, 1, 1), "new_year")
+        add(dt.date(year, 12, 25), "christmas")
+        return out, nums
     try:
-        cal = _holidays.country_holidays(country or "US", years=day.year)
+        for d, names in _calendar(country or "US", year).items():
+            for n in str(names).split(";"):
+                n = n.strip()
+                if n in PUBLIC_NAMES:
+                    add(d, PUBLIC_NAMES[n])
+                elif n == "Independence Day" and (country or "US") == "US":
+                    add(d, "independence")
     except Exception:
-        return None
-    name = cal.get(day)
-    if not name:
-        return None
-    for part in str(name).split(";"):
-        part = part.strip()
-        if "observed" in part.lower():
-            continue
-        if part in HOLIDAY_GREETINGS:
-            return HOLIDAY_GREETINGS[part]
-    return None
+        pass
+    for hid in WORLD:
+        try:
+            runs = _world_runs(hid, year)
+        except Exception:
+            continue                 # this `holidays` doesn't know it: skip, don't guess
+        for run in runs:
+            for i, d in enumerate(run):
+                add(d, hid, i + 1)
+    return out, nums
+
+
+def holiday_dates(year, country="US"):
+    """{date: [holiday ids]} for one year."""
+    return _year(year, country or "US")[0]
+
+
+def holiday_day(day, hid, country="US"):
+    """Which day of the holiday `day` is (1 = the first)."""
+    return _year(day.year, country or "US")[1].get((day, hid), 1)
+
+
+def special_messages(day, country="US"):
+    """The day's own messages (not switchable): equality days and Election Day."""
+    us = (country or "US") == "US"
+    y = day.year
+    if day in (dt.date(y, 2, 1), dt.date(y, 6, 1)):
+        return EQUALITY
+    if us and day in (_nth_weekday(y, 1, 0, 3), dt.date(y, 6, 19)):   # MLK Day, Juneteenth
+        return EQUALITY
+    if us and day == election_day(y):
+        return VOTE
+    return ()
+
+
+def travel_season(day):
+    """Thanksgiving to New Year's Eve, and the summer."""
+    return thanksgiving(day.year) <= day <= dt.date(day.year, 12, 31) or 6 <= day.month <= 8
+
+
+def _roll(day, hour, salt):
+    """A number fixed for this date, hour and purpose: 'random' but steady."""
+    h = hashlib.sha256(f"{day.isoformat()}|{hour}|{salt}".encode()).digest()
+    return int.from_bytes(h[:4], "big")
 
 
 def time_of_day_greeting(hour):
@@ -78,11 +304,93 @@ def time_of_day_greeting(hour):
     return "UP LATE"
 
 
+def _with_name(text, name):
+    return f"{text}, {name}" if name else text
+
+
+def _message(text, name):
+    """A message that may have {name} in it."""
+    if "{name}" not in text:
+        return text, text
+    short = text.replace(", {name}", "").replace(" {name}", "").replace("{name}", "")
+    return (text.format(name=name) if name else short), short
+
+
+def pick(now, name="", birthday="", country="US", holidays_on=None, updated_at=None,
+         surprises=True):
+    """The greeting for this hour. holidays_on: {id: False} turns holidays off.
+    updated_at: when this version was first started after an update.
+    surprises: False leaves out the travel and fun messages (for tests)."""
+    name = (name or "").strip().upper()
+    day, hour = now.date(), now.hour
+    if is_birthday(day, birthday):
+        return Greeting(_with_name("HAPPY BIRTHDAY", name), "HAPPY BIRTHDAY", "birthday")
+    if updated_at is not None and dt.timedelta(0) <= now - updated_at < UPDATED_FOR:
+        return Greeting(UPDATED, UPDATED, "update")
+    on = holidays_on or {}
+    todays = [("holiday", hid) for hid in holiday_dates(day.year, country or "US").get(day, [])
+              if on.get(hid, True)]
+    if any(hid in SHARES_THE_DAY for _, hid in todays):
+        todays.append(("usual", None))
+    todays += [("special", m) for m in special_messages(day, country)]
+    if todays:
+        kind, what = todays[hour % len(todays)]   # several: take turns, hour by hour
+        if kind == "holiday" and what in LONG:
+            n = holiday_day(day, what, country)
+            texts = LONG[what]
+            # its own turns go through its greetings, starting somewhere new each day
+            text = texts[(hour // len(todays) + n - 1) % len(texts)].replace("{day}", str(n))
+            full, short = _message(text, name)
+            return Greeting(full, short, kind)
+        if kind == "holiday":
+            text = HOLIDAY_TEXT[what]
+            return Greeting(_with_name(text, name), text, kind)
+        if kind == "special":
+            full, short = _message(what, name)
+            return Greeting(full, short, kind)
+        # "usual": on to the everyday greeting below
+    if surprises and travel_season(day) and _roll(day, hour, "travel") % TRAVEL_ODDS == 0:
+        return Greeting(TRAVEL, TRAVEL, "travel")
+    if surprises and _roll(day, hour, "fun") % FUN_ODDS == 0:
+        text = FUN[_roll(day, hour, "which") % len(FUN)]
+        return Greeting(text, text, "fun")
+    text = time_of_day_greeting(hour)
+    return Greeting(_with_name(text, name), text, "time")
+
+
+def pick_greeting(now, birthday="", country="US", **kw):
+    """(greeting without a name, kind)."""
+    g = pick(now, "", birthday, country, **kw)
+    return g.text, g.kind
+
+
+def header_parts(now, name="", birthday="", country="US", clock_ok=True, **kw):
+    """(full greeting, the same without the name) for the top of the screen."""
+    # without the real time, don't guess morning/evening, a birthday or a holiday
+    if not clock_ok:
+        name = (name or "").strip().upper()
+        return _with_name("HELLO", name), "HELLO"
+    g = pick(now, name, birthday, country, **kw)
+    return g.text, g.short
+
+
+def header_text(now, name="", birthday="", country="US", clock_ok=True, **kw):
+    return header_parts(now, name, birthday, country, clock_ok, **kw)[0]
+
+
+def holiday_greeting(day, country="US"):
+    """The first holiday greeting for a day, or None (all holidays on)."""
+    ids = holiday_dates(day.year, country or "US").get(day, [])
+    return HOLIDAY_TEXT[ids[0]] if ids else None
+
+
 def parse_birthday(text):
-    """'MM/DD' or 'MM-DD' -> (month, day) or None."""
+    """'MM/DD', 'MM-DD' or 'MMDD' -> (month, day) or None."""
     if not text:
         return None
     text = text.strip().replace("-", "/")
+    if len(text) == 4 and text.isdigit():   # a phone's number pad has no slash
+        text = f"{text[:2]}/{text[2:]}"
     try:
         m, d = (int(x) for x in text.split("/")[:2])
         dt.date(2000, m, d)  # leap year, so 02/29 is allowed
@@ -103,24 +411,6 @@ def is_birthday(day, birthday):
 
 def _is_leap(y):
     return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
-
-
-def pick_greeting(now, birthday="", country="US"):
-    """Return (greeting, kind) where kind is birthday|holiday|time."""
-    day = now.date()
-    if is_birthday(day, birthday):
-        return "HAPPY BIRTHDAY", "birthday"
-    h = holiday_greeting(day, country)
-    if h:
-        return h, "holiday"
-    return time_of_day_greeting(now.hour), "time"
-
-
-def header_text(now, name="", birthday="", country="US", clock_ok=True):
-    # without the real time, don't guess morning/evening, a birthday or a holiday
-    greeting = pick_greeting(now, birthday, country)[0] if clock_ok else "HELLO"
-    name = (name or "").strip().upper()
-    return f"{greeting}, {name}" if name else greeting
 
 
 def clock_text(now, fmt="24", clock_ok=True):

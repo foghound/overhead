@@ -1,5 +1,7 @@
 import datetime as dt
 import json
+import threading
+import time
 
 import pytest
 
@@ -17,13 +19,157 @@ from radar.settings.store import DEFAULTS, Store, ValidationError, validate
     (dt.datetime(2027, 1, 1, 10), "HAPPY NEW YEAR"),
     (dt.datetime(2026, 11, 26, 13), "HAPPY THANKSGIVING"),
     (dt.datetime(2027, 6, 20, 9), "HAPPY FATHER'S DAY"),
-    (dt.datetime(2026, 12, 7, 7), "GOOD MORNING"),
-    (dt.datetime(2026, 12, 7, 13), "GOOD AFTERNOON"),
-    (dt.datetime(2026, 12, 7, 19), "GOOD EVENING"),
-    (dt.datetime(2026, 12, 7, 1), "UP LATE"),
+    (dt.datetime(2026, 11, 11, 10), "HONORING VETERANS TODAY"),
+    (dt.datetime(2026, 9, 7, 10), "HAPPY LABOR DAY"),
+    (dt.datetime(2026, 7, 4, 10), "HAPPY 4TH OF JULY"),
+    (dt.datetime(2026, 4, 5, 10), "HAPPY EASTER"),
+    (dt.datetime(2026, 5, 10, 10), "HAPPY MOTHER'S DAY"),
+    (dt.datetime(2026, 12, 9, 14), "HAPPY HANUKKAH"),
+    (dt.datetime(2026, 11, 8, 10), "HAPPY DIWALI"),
+    (dt.datetime(2026, 9, 12, 10), "SHANAH TOVAH"),
+    (dt.datetime(2026, 3, 20, 10), "EID MUBARAK"),
+    (dt.datetime(2026, 2, 17, 10), "HAPPY LUNAR NEW YEAR"),
+    (dt.datetime(2026, 10, 14, 7), "GOOD MORNING"),
+    (dt.datetime(2026, 10, 14, 13), "GOOD AFTERNOON"),
+    (dt.datetime(2026, 10, 14, 19), "GOOD EVENING"),
+    (dt.datetime(2026, 10, 14, 1), "UP LATE"),
 ])
 def test_greeting(when, expected):
-    assert greeting.pick_greeting(when)[0] == expected
+    assert greeting.pick_greeting(when, surprises=False)[0] == expected
+
+
+def test_independence_day_elsewhere_is_not_the_4th():
+    # India's Independence Day (Aug 15) mustn't say "4TH OF JULY"
+    assert greeting.pick_greeting(dt.datetime(2026, 8, 15, 10), country="IN",
+                                  surprises=False)[1] == "time"
+
+
+def test_holidays_can_be_turned_off():
+    when = dt.datetime(2026, 6, 21, 10)            # Father's Day
+    assert greeting.pick_greeting(when, surprises=False)[0] == "HAPPY FATHER'S DAY"
+    off = {"fathers_day": False}
+    assert greeting.pick_greeting(when, holidays_on=off, surprises=False)[1] == "time"
+
+
+def test_two_holidays_take_turns_by_the_hour():
+    # Christmas 2027 is also a day of Hanukkah
+    seen = [greeting.pick_greeting(dt.datetime(2027, 12, 25, h), surprises=False)[0]
+            for h in range(8, 12)]
+    assert seen[0] == seen[2] == "MERRY CHRISTMAS"
+    assert {seen[1], seen[3]} <= {t.replace(", {name}", "").replace("{day}", "1")
+                                  for t in greeting.LONG["hanukkah"]}
+
+
+def test_ramadan_dates():
+    days = sorted(d for d, ids in greeting.holiday_dates(2026).items() if "ramadan" in ids)
+    assert (days[0], days[-1], len(days)) == (dt.date(2026, 2, 18), dt.date(2026, 3, 19), 30)
+    assert greeting.holiday_day(dt.date(2026, 3, 19), "ramadan") == 30
+    # Eid al-Fitr is the day after, not part of Ramadan
+    assert greeting.holiday_dates(2026)[dt.date(2026, 3, 20)] == ["eid_al_fitr"]
+
+
+def test_hanukkah_over_new_years_keeps_counting():
+    assert greeting.holiday_day(dt.date(2027, 12, 25), "hanukkah") == 1
+    assert greeting.holiday_day(dt.date(2028, 1, 1), "hanukkah") == 8
+    assert "hanukkah" in greeting.holiday_dates(2028)[dt.date(2028, 1, 1)]
+
+
+def test_long_holidays_have_several_greetings():
+    texts = {greeting.pick(dt.datetime(2026, 12, 7, h), "dad").text for h in range(24)}
+    assert texts == {"HAPPY HANUKKAH, DAD", "CHAG SAMEACH, DAD", "DAY 3 OF HANUKKAH",
+                     "HAPPY FESTIVAL OF LIGHTS", "SPIN THE DREIDEL!", "PASS THE LATKES!"}
+
+
+def test_ramadan_shares_the_day():
+    picks = [greeting.pick(dt.datetime(2026, 3, 1, h), "dad", surprises=False) for h in range(8, 16)]
+    assert [p.kind for p in picks] == ["holiday", "time"] * 4
+    assert {p.text for p in picks if p.kind == "holiday"} == {
+        "RAMADAN MUBARAK, DAD", "RAMADAN KAREEM, DAD", "WISHING YOU A BLESSED RAMADAN"}
+    off = greeting.pick(dt.datetime(2026, 3, 1, 8), holidays_on={"ramadan": False},
+                        surprises=False)
+    assert off.kind == "time"
+
+
+def test_equality_days_cant_be_turned_off():
+    all_off = {h: False for h in greeting.HOLIDAY_IDS}
+    for day in (dt.date(2026, 2, 1), dt.date(2026, 6, 1), dt.date(2026, 1, 19),
+                dt.date(2026, 6, 19)):                # Feb 1, Jun 1, MLK Day, Juneteenth
+        texts = {greeting.pick_greeting(dt.datetime.combine(day, dt.time(h)),
+                                        holidays_on=all_off)[0] for h in range(2)}
+        assert texts == set(greeting.EQUALITY), day
+    # MLK Day and Juneteenth are US days
+    assert greeting.special_messages(dt.date(2026, 1, 19), "GB") == ()
+
+
+def test_election_day():
+    assert greeting.election_day(2026) == dt.date(2026, 11, 3)
+    assert greeting.election_day(2027) == dt.date(2027, 11, 2)
+    g = {greeting.pick(dt.datetime(2026, 11, 3, h), "dad").text for h in range(3)}
+    assert g == {"DON'T FORGET TO VOTE!", "MAKE YOUR VOICE HEARD, DAD!", "I VOTED!"}
+    g = {greeting.pick(dt.datetime(2026, 11, 3, h)).text for h in range(3)}
+    assert "MAKE YOUR VOICE HEARD!" in g
+
+
+def test_long_greeting_has_a_short_form_without_the_name():
+    g = greeting.pick(dt.datetime(2026, 11, 11, 10), "dad")
+    assert (g.text, g.short) == ("HONORING VETERANS TODAY, DAD", "HONORING VETERANS TODAY")
+    assert greeting.header_parts(dt.datetime(2026, 11, 11, 10), "dad", clock_ok=False) ==         ("HELLO, DAD", "HELLO")
+
+
+def test_after_an_update():
+    at = dt.datetime(2026, 10, 14, 9, 0)
+    assert greeting.pick(at + dt.timedelta(minutes=30), updated_at=at).text == "NOW WITH FEWER BUGS!"
+    assert greeting.pick(at + dt.timedelta(minutes=61), updated_at=at,
+                         surprises=False).kind == "time"
+    # a birthday still wins
+    assert greeting.pick(at, birthday="10/14", updated_at=at).kind == "birthday"
+
+
+def test_surprises_are_occasional_and_steady():
+    from collections import Counter
+    kinds, travel_out_of_season = Counter(), 0
+    for i in range(365):
+        day = dt.date(2027, 1, 1) + dt.timedelta(days=i)
+        for h in range(24):
+            g = greeting.pick(dt.datetime.combine(day, dt.time(h)))
+            kinds[g.kind] += 1
+            travel_out_of_season += g.kind == "travel" and not greeting.travel_season(day)
+    assert travel_out_of_season == 0
+    assert 0.05 < kinds["fun"] / (365 * 24) < 0.12
+    assert kinds["travel"] > 0
+    # the same hour always gives the same message
+    when = dt.datetime(2027, 7, 9, 15, 5)
+    assert greeting.pick(when) == greeting.pick(when.replace(minute=55))
+
+
+def test_travel_season():
+    assert greeting.travel_season(dt.date(2026, 11, 26))       # Thanksgiving
+    assert greeting.travel_season(dt.date(2026, 12, 31))
+    assert greeting.travel_season(dt.date(2026, 7, 15))
+    assert not greeting.travel_season(dt.date(2026, 11, 25))
+    assert not greeting.travel_season(dt.date(2027, 1, 2))
+
+
+def test_holiday_settings():
+    out = validate({"holidays": {"easter": False, "hanukkah": "true", "bogus": False}},
+                   {"holidays": {"diwali": False}})
+    assert out == {"holidays": {"easter": False, "diwali": False}}
+    out = validate({"holidays": {"diwali": True}}, {"holidays": {"diwali": False}})
+    assert out == {"holidays": {}}
+
+
+def test_fit_header():
+    from radar.layouts.base import fit_header
+    measure = lambda t, size: len(t) * size          # noqa: E731
+    full, short = "HONORING VETERANS TODAY, DAD", "HONORING VETERANS TODAY"
+    assert fit_header(measure, full, short, 28 * 28, 28, 22, 16) == ([full], 28)
+    assert fit_header(measure, full, short, 23 * 24, 28, 22, 16) == ([short], 24)
+    lines, size = fit_header(measure, full, short, 17 * 22, 28, 22, 16, wrap=True)
+    assert lines == ["HONORING VETERANS", "TODAY, DAD"] and size == 22
+    assert fit_header(measure, full, short, 10, 28, 22, 16) == ([short], 16)
+    cache = {}
+    first = fit_header(measure, full, short, 600, 28, 22, 16, cache=cache)
+    assert fit_header(lambda t, s: 1 / 0, full, short, 600, 28, 22, 16, cache=cache) == first
 
 
 def test_birthday_beats_holiday():
@@ -39,7 +185,7 @@ def test_leap_day_birthday_in_non_leap_year():
 
 def test_observed_holiday_is_not_greeted():
     # July 4 2026 is a Saturday; Friday July 3 is only the observed day.
-    assert greeting.pick_greeting(dt.datetime(2026, 7, 3, 12))[1] == "time"
+    assert greeting.pick_greeting(dt.datetime(2026, 7, 3, 12), surprises=False)[1] == "time"
 
 
 # ---------------------------------------------------------------- settings
@@ -457,3 +603,243 @@ def test_airports_keeps_public_fields_near_home():
     scope = AP.on_scope(list(found.values()), 41.978, -87.904, 30)
     assert [c for c, *_ in scope] == ["ORD", "CA-1", "3CK"]      # nearest first
     assert [c for c, *_ in AP.on_scope(list(found.values()), 41.978, -87.904, 60)] == ["ORD"]
+
+
+def _touch(multitouch):
+    from radar import touch as T
+    t = object.__new__(T.TouchInput)
+    t.mt, t.down, t.motion, t.up = multitouch, "down", "motion", "up"
+    t.xr, t.yr, t.fd = (0, 4095), (0, 4095), None
+    t._reset()
+    return t, T
+
+
+def test_touch_recovers_from_dropped_events():
+    t, T = _touch(True)
+    feed = lambda *evs: [e for ev in evs for e in t.feed(*ev)]
+    syn = (T.EV_SYN, T.SYN_REPORT, 0)
+    down = lambda tid: feed((T.EV_ABS, T.ABS_MT_TRACKING_ID, tid),
+                            (T.EV_ABS, T.ABS_MT_POSITION_X, 100), syn)
+    assert [e.type for e in down(1)] == ["down"]
+    # the queue overflowed while the finger lifted: it's lifted for the app
+    assert [e.type for e in feed((T.EV_SYN, T.SYN_DROPPED, 0))] == ["up"]
+    assert feed((T.EV_ABS, T.ABS_MT_TRACKING_ID, -1), syn) == []   # rest of the lost report
+    assert [e.type for e in down(2)] == ["down"]                    # next tap works
+    # a new finger in the slot before the old one's lift: lift, then land
+    assert [e.type for e in down(3)] == ["up", "down"]
+    # down and up inside one report still counts as a tap
+    feed((T.EV_ABS, T.ABS_MT_TRACKING_ID, -1), syn)
+    out = feed((T.EV_ABS, T.ABS_MT_TRACKING_ID, 4), (T.EV_ABS, T.ABS_MT_TRACKING_ID, -1), syn)
+    assert [e.type for e in out] == ["down", "up"]
+    assert t.slots == {}
+
+
+def test_multitouch_slots_become_finger_events():
+    t, T = _touch(True)
+    feed = lambda *evs: [e for ev in evs for e in t.feed(*ev)]
+    syn = (T.EV_SYN, T.SYN_REPORT, 0)
+    out = feed((T.EV_ABS, T.ABS_MT_SLOT, 0), (T.EV_ABS, T.ABS_MT_TRACKING_ID, 7),
+               (T.EV_ABS, T.ABS_MT_POSITION_X, 4095), (T.EV_ABS, T.ABS_MT_POSITION_Y, 0), syn)
+    assert [(e.type, e.finger_id, round(e.x, 2), round(e.y, 2)) for e in out] == [("down", 0, 1.0, 0.0)]
+    out = feed((T.EV_ABS, T.ABS_MT_SLOT, 1), (T.EV_ABS, T.ABS_MT_TRACKING_ID, 8),
+               (T.EV_ABS, T.ABS_MT_POSITION_X, 0), (T.EV_ABS, T.ABS_MT_POSITION_Y, 2048), syn)
+    assert [(e.type, e.finger_id) for e in out] == [("down", 1)]       # second finger: pinch
+    out = feed((T.EV_ABS, T.ABS_MT_SLOT, 0), (T.EV_ABS, T.ABS_MT_POSITION_X, 3000), syn)
+    assert [(e.type, e.finger_id) for e in out] == [("motion", 0)]
+    out = feed((T.EV_ABS, T.ABS_MT_TRACKING_ID, -1), (T.EV_ABS, T.ABS_MT_SLOT, 1),
+               (T.EV_ABS, T.ABS_MT_TRACKING_ID, -1), syn)
+    assert sorted((e.type, e.finger_id) for e in out) == [("up", 0), ("up", 1)]
+
+
+def test_single_touch_becomes_finger_events():
+    t, T = _touch(False)
+    syn = (T.EV_SYN, T.SYN_REPORT, 0)
+    t.feed(T.EV_ABS, T.ABS_X, 2048); t.feed(T.EV_ABS, T.ABS_Y, 4095)
+    t.feed(T.EV_KEY, T.BTN_TOUCH, 1)
+    assert [(e.type, round(e.x, 1), e.y) for e in t.feed(*syn)] == [("down", 0.5, 1.0)]
+    t.feed(T.EV_ABS, T.ABS_X, 100)
+    assert [e.type for e in t.feed(*syn)] == ["motion"]
+    t.feed(T.EV_KEY, T.BTN_TOUCH, 0)
+    assert [e.type for e in t.feed(*syn)] == ["up"]
+    assert t.feed(*syn) == []
+
+
+def test_touch_capability_masks_and_framebuffer_formats():
+    from radar import touch as T
+    from radar.gfx import fbdev
+    # ABS_MT_POSITION_X/Y are bits 53/54: the second 32-bit word
+    assert {53, 54} <= T._bits("600000 3", 32) and 0 in T._bits("600000 3", 32)
+    assert T._bits("60000000000003", 64) == {0, 1, 53, 54}
+    assert fbdev.masks_for(32)[0] == 0xFF0000 and fbdev.masks_for(16)[1] == 0x07E0
+    with pytest.raises(ValueError):
+        fbdev.masks_for(24)
+
+
+def test_small_screen_taps_map_back_to_the_frame():
+    import argparse
+    from radar import main as M
+    app = object.__new__(M.App)
+    # 800x480 DSI panel: the 1024x600 frame is shrunk to 800x469, 5 px down
+    app.scale, app.origin, app.shift = 800 / 1024, (0, 5), (0, 0)
+    assert app._to_frame(400, 5 + 469 / 2) == pytest.approx((512, 300), abs=0.5)
+    assert app._to_frame(0, 5) == (0, 0)
+    app.scale, app.origin = 1.0, (0, 0)          # 1024x600: unchanged
+    assert app._to_frame(10, 20) == (10, 20)
+    assert M._size("800x480") == (800, 480)
+    with pytest.raises(argparse.ArgumentTypeError):
+        M._size("big")
+
+
+def test_birthday_typed_on_a_number_pad():
+    from radar.greeting import parse_birthday
+    assert parse_birthday("0315") == (3, 15)
+    assert parse_birthday("03/15") == (3, 15) and parse_birthday("3-15") == (3, 15)
+    assert parse_birthday("1345") is None and parse_birthday("315") is None
+
+
+def test_airport_details_for_the_panel(tmp_path):
+    from radar.data import airports as AP
+    apt = ("id,ident,type,name,latitude_deg,longitude_deg,elevation_ft,iso_country,iso_region,"
+           "municipality,icao_code,iata_code,gps_code,local_code\n"
+           "1,KORD,large_airport,Chicago O'Hare International Airport,41.9786,-87.9048,680,US,"
+           "US-IL,Chicago,KORD,ORD,KORD,ORD\n")
+    rwy = ("id,airport_ref,length_ft,surface,closed,le_ident,he_ident\n"
+           "1,1,7500,ASP,0,9L,27R\n2,1,13001,CON,0,10L,28R\n3,1,5000,ASP,1,14R,32L\n")
+    (ord_,) = AP.select(apt, rwy, 41.978, -87.904)
+    assert (ord_.name, ord_.city, ord_.elev, ord_.icao, ord_.iata) == (
+        "Chicago O'Hare International Airport", "CHICAGO, IL", 680.0, "KORD", "ORD")
+    assert ord_.runways == (("10L/28R", 13001), ("9L/27R", 7500))   # longest first, no closed
+    assert AP.Airport.from_json(ord_.to_json()) == ord_             # survives the cache file
+    cache = AP.AirportCache(tmp_path / "airports.json")
+    cache._data = {"lat": 41.978, "lon": -87.904, "time": time.time()}
+    cache._airports = [ord_]
+    a, dist, brg = cache.info("ORD", 41.978, -87.904)
+    assert a is ord_ and dist < 1
+    assert cache.info("XXX", 41.978, -87.904) is None
+
+
+def test_airport_board_inbound_and_outbound():
+    from radar import model
+    from radar.data import board as B
+    from radar.data.aircraft import Aircraft
+    from radar.data.airports import SAMPLE
+    from radar.data.routes import Airport, Route
+    ord_ = SAMPLE[0]
+    kord, kden = Airport("KORD", "ORD"), Airport("KDEN", "DEN")
+
+    def track(cs, dist, brg):
+        ac = Aircraft(hex=cs.lower(), callsign=cs, dist=dist, bearing=brg, alt=5000)
+        return model.Track(ac, dist, brg, "large", "large", "none", False, False)
+
+    class Routes:
+        table = {"IN1": Route(kden, kord), "IN2": Route(Airport("", "DEN"), Airport("", "ORD")),
+                 "OUT1": Route(kord, kden), "OTHER": Route(kden, Airport("KMDW", "MDW"))}
+
+        def get(self, cs, urgent=True):
+            assert urgent is False            # the board never jumps the queue
+            if cs == "WAIT":
+                return "pending", None
+            r = self.table.get(cs)
+            return ("ok", r) if r else ("none", None)
+
+    tracks = [track("IN1", 20, 90), track("IN2", 6, 90), track("OUT1", 3, 0),
+              track("OTHER", 5, 0), track("WAIT", 8, 0), track("N123AB", 2, 0)]
+    b = B.build(ord_, 5.0, 90.0, tracks, Routes())
+    assert [r.track.ac.callsign for r in b.inbound] == ["IN2", "IN1"]   # nearest the airport first
+    assert [(r.track.ac.callsign, r.other) for r in b.outbound] == [("OUT1", "DEN")]
+    assert b.inbound[0].other == "DEN" and b.pending == 1
+    assert B.gap_nm(5, 90, 5, 90) == 0 and round(B.gap_nm(3, 0, 4, 90)) == 5
+
+
+def test_route_lookups_queue_with_taps_first(tmp_path):
+    from radar.data import routes as R
+    order, gate = [], threading.Event()
+
+    def lookup(cs):
+        gate.wait(5)
+        order.append(cs)
+        return None
+
+    cache = R.RouteCache(tmp_path / "routes.json", lookup=lookup)
+    for cs in ("A1", "A2", "A3"):
+        assert cache.get(cs, urgent=False) == ("pending", None)
+    time.sleep(0.05)                     # the worker has taken A1 and waits on the gate
+    cache.get("TAP", urgent=True)        # a tapped plane jumps ahead of A2 and A3
+    gate.set()
+    deadline = time.time() + 5
+    while len(order) < 4 and time.time() < deadline:
+        time.sleep(0.05)
+    assert order == ["A1", "TAP", "A2", "A3"]
+    assert cache.get("A2") == ("none", None)
+
+
+def test_tapping_an_airport_opens_it_but_planes_win():
+    pygame = pytest.importorskip("pygame")
+    pygame.font.init()
+    from radar.gfx.text import Fonts
+    from radar.layouts.base import View
+    from radar.layouts.console import Console, TRK, inner
+    from radar.themes import THEMES
+    c = Console(Fonts())
+    v = View(settings={"units": "imperial"}, theme=next(iter(THEMES.values())))
+    x, y = inner(TRK).center
+    c._buttons, c._hits, c._ap_hits = [], [], [("ORD", x, y, 7)]
+    assert c.hit_test((x + 5, y + 5), v) == ("airport", "ORD")
+    c._hits = [("abc123", x + 12, y)]                 # a plane right next to it
+    assert c.hit_test((x + 5, y + 5), v) == ("select", "abc123")
+
+
+def test_pairing_codes():
+    from radar.settings import web as Wb
+    t = [0.0]
+    p = Wb.Pairing(clock=lambda: t[0])
+    code = p.current()
+    assert len(code) == 6 and set(code) <= set(Wb.PAIR_ALPHABET)
+    assert p.current() == code                        # same code while it's valid
+    assert p.check(f" {code[:3].lower()}-{code[3:]} ")  # case, spaces and dashes don't matter
+    assert not p.check(code)                           # used once
+    code = p.current()
+    for _ in range(Wb.PAIR_TRIES):
+        p.check("AAAAAA" if code != "AAAAAA" else "CCCCCC")
+    assert not p.check(code)                           # too many wrong tries: gone
+    code = p.current()
+    t[0] += Wb.PAIR_TTL_S
+    assert not p.check(code)                           # expired
+
+
+def test_computer_pairs_with_the_code(tmp_path, monkeypatch):
+    import urllib.error
+    import urllib.request
+    from types import SimpleNamespace
+    from radar.settings import web as Wb
+    monkeypatch.setattr(Wb, "PAIR_FAIL_DELAY_S", 0)
+    store = Store(tmp_path / "settings.json")
+    upd = SimpleNamespace(status="", busy=False, latest=None, update_available=False)
+    srv = Wb.SettingsServer(store, upd, port=0)
+    assert srv.start()
+    base = f"http://127.0.0.1:{srv.httpd.server_address[1]}"
+
+    def req(path, data=None, cookie=None):
+        r = urllib.request.Request(base + path, data=json.dumps(data).encode() if data else None,
+                                   headers={"Content-Type": "application/json",
+                                            **({"Cookie": cookie} if cookie else {})})
+        try:
+            with urllib.request.urlopen(r, timeout=5) as resp:
+                return resp.status, resp.headers, resp.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read().decode()
+
+    try:
+        status, _, body = req("/")
+        assert status == 200 and "ACCESS CODE" in body      # the code page, not the settings
+        assert req("/api/settings")[0] == 403
+        code = srv.pair_code()
+        assert req("/api/pair", {"code": "WRONG1"})[0] == 403
+        status, headers, _ = req("/api/pair", {"code": code.lower()})
+        assert status == 200
+        cookie = headers["Set-Cookie"].split(";")[0]
+        assert cookie == f"k={store.web_key}" and "HttpOnly" in headers["Set-Cookie"]
+        assert req("/api/settings", cookie=cookie)[0] == 200
+        assert req("/api/pair", {"code": code})[0] == 403      # a code works once
+    finally:
+        srv.httpd.shutdown()
