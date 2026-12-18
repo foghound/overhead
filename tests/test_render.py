@@ -304,7 +304,8 @@ def test_menus_match_between_styles(app):
     ck, con = menu_columns(items, "view"), menu_columns(items, "range")
     assert [i[0] for i in ck[1]] == [i[0] for i in con[1]] == ["wifi", "update", "power",
                                                                "phone", "about"]
-    assert [i[0] for i in ck[0][1:]] == [i[0] for i in con[0][1:]] == ["style", "theme", "glow"]
+    assert [i[0] for i in ck[0][1:]] == [i[0] for i in con[0][1:]] == ["style", "theme", "glow",
+                                                                       "startover"]
     assert (ck[0][0][0], con[0][0][0]) == ("view", "range")
 
 

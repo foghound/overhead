@@ -14,7 +14,7 @@ labels, mode keys with lamps and status lamps.
   SETUP    CFG-1 settings on the big monitor
 
 Geometry follows the Console mockups (drawn at the panel's real size).
-Wi-Fi, power and boot screens are shared with Cockpit.
+Wi-Fi, power, welcome setup and boot screens are shared with Cockpit.
 """
 
 import math
@@ -27,7 +27,7 @@ from ..gfx import draw as D
 from ..gfx.text import ADD
 from ..greeting import clock_text
 from ..icons import ICON_CACHE, icon_for
-from .base import (AIRPORT_TABS, MENU_ROWS, Layout, airport_facts, airport_labels,
+from .base import (AIRPORT_TABS, DELEGATED, MENU_ROWS, Layout, airport_facts, airport_labels,
                    airport_symbols, board_empty, board_note, board_rows, fit_header, menu_columns,
                    nearest)
 from .cockpit import Cockpit, Geom
@@ -179,7 +179,7 @@ class Console(Layout):
         return "alert"
 
     def render(self, frame, v):
-        if v.screen in ("wifi", "power", "shutdown"):
+        if v.screen in DELEGATED:
             self._delegated = True
             self._sweeping = False
             self._cockpit.render(frame, v)
@@ -835,9 +835,9 @@ class Console(Layout):
                     self._buttons.append((pygame.Rect(bx, y - 22, box.w // 2 - 6, 64),
                                           ("menu", item)))
         msg = m.get("message")
-        if msg:  # update status, in the left column's free last row
+        if msg:  # update status, under the left column
             self.f.text(msg, 15, th.warn, "bold", 1).blit(
-                frame, x0, box.y + 44 + (MENU_ROWS - 1) * 74 + 26)
+                frame, x0, box.y + 44 + (MENU_ROWS - 1) * 74 + 56)
 
     def _setup_qr(self, frame, v, box, page):
         th, m = v.theme, v.menu
@@ -898,7 +898,7 @@ class Console(Layout):
 
     # ------------------------------------------------------------------ taps
     def hit_test(self, pos, v):
-        if self._delegated or v.screen in ("wifi", "power", "shutdown"):
+        if self._delegated or v.screen in DELEGATED:
             return self._cockpit.hit_test(pos, v)
         for rect, action in self._buttons:
             if rect.collidepoint(pos):

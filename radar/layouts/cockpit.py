@@ -23,6 +23,7 @@ from .base import (AIRPORT_TABS, MENU_ROWS, Layout, airport_facts, airport_label
                    airport_symbols, board_empty, board_note, board_rows, fit_header, menu_columns,
                    nearest)
 from .power_page import PowerPage, power_softkeys
+from .setup_page import SetupPage, setup_softkeys, startover_softkeys
 from .wifi_page import WifiPage, wifi_softkeys
 
 W, H = config.SCREEN_W, config.SCREEN_H
@@ -96,7 +97,7 @@ def key_rects(keys):
     return out
 
 
-class Cockpit(Layout, WifiPage, PowerPage):
+class Cockpit(Layout, WifiPage, PowerPage, SetupPage):
     def __init__(self, fonts):
         self.f = fonts
         self.glow_k = GLOW_LEVELS["soft"]   # set by the app from settings each frame
@@ -138,6 +139,14 @@ class Cockpit(Layout, WifiPage, PowerPage):
         if v.screen in ("power", "shutdown"):
             self._hits = []
             self._render_power(frame, v)
+            self._draw_keys(frame, v)
+            return
+        if v.screen in ("setup", "startover"):
+            self._hits = []
+            if v.screen == "setup":
+                self._render_setup(frame, v)
+            else:
+                self._render_startover(frame, v)
             self._draw_keys(frame, v)
             return
         frame.fill(th.bg)
@@ -788,9 +797,9 @@ class Cockpit(Layout, WifiPage, PowerPage):
                     self._buttons.append((pygame.Rect(bx, y - 20, PANEL.w // 2 - 6, 60),
                                           ("menu", item)))
         msg = m.get("message")
-        if msg:  # update status, in the left column's free last row
+        if msg:  # update status, under the left column
             self.f.text(msg, 15, th.warn, "bold", 1).blit(
-                frame, PX0, MENU_Y0 + (MENU_ROWS - 1) * MENU_PITCH + 26)
+                frame, PX0, MENU_Y0 + (MENU_ROWS - 1) * MENU_PITCH + 56)
 
     def _menu_about(self, frame, v):
         th, m = v.theme, v.menu
@@ -842,6 +851,10 @@ class Cockpit(Layout, WifiPage, PowerPage):
             return wifi_softkeys(v.wifi_ui), None
         if v.screen in ("power", "shutdown"):
             return power_softkeys(v.screen), None
+        if v.screen == "setup":
+            return setup_softkeys(v.setup_ui)
+        if v.screen == "startover":
+            return startover_softkeys(v.startover)
         if v.panel == "menu":
             return KEYS, "MENU"
         return KEYS, "WX" if v.screen == "weather" else "TFC"
@@ -865,7 +878,12 @@ class Cockpit(Layout, WifiPage, PowerPage):
         """On the radar screens, while no panel covers that corner."""
         return v.screen in ("flight", "weather") and v.panel is None
 
-    def _key(self, surf, th, r, label, on, lit=None):
+    def _key(self, surf, th, r, label, on, lit=None, fill=None):
+        if fill is not None:   # a key that acts at once (START RADAR) or can't be undone (RESET)
+            pygame.draw.rect(surf, D.mix(fill, th.text, 0.25) if on else fill, r)
+            self.f.text(label, 21, (255, 255, 255), "extrabold", 2).blit_middle(
+                surf, r.centerx, r.centery, "center", pygame.BLEND_RGB_SUB)   # dark lettering
+            return
         lit = lit or th.active
         pygame.draw.rect(surf, th.key_bg, r)
         if on:
@@ -885,7 +903,8 @@ class Cockpit(Layout, WifiPage, PowerPage):
                 pygame.draw.rect(surf, D.mix(th.key_bg, th.bg, 0.5), r)
                 pygame.draw.rect(surf, D.mix(th.key_border, th.bg, 0.55), r, 2)
                 continue
-            self._key(surf, th, r, label, name == active or name == pressed)
+            fill = {"go": th.warn, "danger": th.emergency}.get(k[3] if len(k) > 3 else "")
+            self._key(surf, th, r, label, name == active or name == pressed, fill=fill)
         return surf
 
     # ------------------------------------------------------------------ boot

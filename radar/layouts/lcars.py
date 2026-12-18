@@ -22,8 +22,8 @@ Compressed; a copy of that font in fonts/ is used instead (gfx/text.py).
 
 PALETTE picks one of its own palettes (themes.LCARS_PALETTES, setting
 lcars_palette); weather keeps the usual radar colors. Tapping the lit FLIGHT or WEATHER block hides or shows
-the side column, as on Console. Wi-Fi, power and boot screens are shared
-with Cockpit, drawn in the LCARS colors.
+the side column, as on Console. Wi-Fi, power, welcome setup and boot screens
+are shared with Cockpit, drawn in the LCARS colors.
 """
 
 import types
@@ -37,8 +37,8 @@ from ..greeting import clock_text
 from ..icons import ICON_CACHE, icon_for
 from ..stardate import stardate_text
 from ..themes import DEFAULT_LCARS, LCARS_PALETTES, LCARS_SLOTS, LCARS_UI, rgb
-from .base import (AIRPORT_TABS, MENU_ROWS, airport_facts, board_empty, board_note, board_rows,
-                   fit_header, menu_columns)
+from .base import (AIRPORT_TABS, DELEGATED, MENU_ROWS, airport_facts, board_empty, board_note,
+                   board_rows, fit_header, menu_columns)
 from .cockpit import Cockpit, Geom
 from .console import EMERGENCY_WORD, INSET, WX_NAMES, Console, fan_rings, inner
 
@@ -145,7 +145,7 @@ class Lcars(Console):
 
     # ------------------------------------------------------------------ frame
     def render(self, frame, v):
-        if v.screen in ("wifi", "power", "shutdown"):
+        if v.screen in DELEGATED:
             self._delegated = True
             self._cockpit.render(frame, v)
             return
@@ -703,7 +703,7 @@ class Lcars(Console):
         n = 0
         col_x = (CONTENT.x, CONTENT.x + CONTENT.w // 2 + 10)
         col_w = CONTENT.w // 2 - 10
-        pill_w, pill_h, pitch = 180, 54, 80
+        pill_w, pill_h, pitch = 180, 54, 76
         for col, items in enumerate(menu_columns(m.get("items", {}), "range")):
             x = col_x[col]
             for i, (item, label, value, role) in enumerate(items):
@@ -719,7 +719,10 @@ class Lcars(Console):
                 while self.t(label, size, INK).width > pill_w - 40 and size > 14:
                     size -= 1
                 self.ink(frame, label, size, r.right - 22, r.bottom - INK_PAD)
-                self.t(value.rstrip(">"), 28, self._role(th, role)).blit(frame, r.right + 16, r.centery + 12)
+                val, vsize = value.rstrip(">"), 28
+                while self.t(val, vsize, INK).width > col_w - pill_w - 24 and vsize > 18:
+                    vsize -= 1
+                self.t(val, vsize, self._role(th, role)).blit(frame, r.right + 16, r.centery + 12)
                 if item == "range":
                     for k, (sym, act) in enumerate((("−", "rng_dn"), ("+", "rng_up"))):
                         b = pygame.Rect(x + col_w - 2 * 58 + k * 58 + 6, y, 52, pill_h)
@@ -730,9 +733,9 @@ class Lcars(Console):
                     self._buttons.append((pygame.Rect(x, y - 6, col_w, pill_h + 12),
                                           ("menu", item)))
         msg = m.get("message")
-        if msg:  # update status, in the left column's free last row
-            self.t(msg, 22, th.warn).blit(frame, col_x[0],
-                                          CONTENT.y + 12 + (MENU_ROWS - 1) * pitch + 36)
+        if msg:  # update status, under the left column
+            self.t(msg, 20, th.warn).blit(frame, col_x[0],
+                                          CONTENT.y + 12 + (MENU_ROWS - 1) * pitch + pill_h + 26)
 
     def _setup_qr(self, frame, v, page):
         th, m = v.theme, v.menu

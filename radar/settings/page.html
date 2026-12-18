@@ -66,6 +66,8 @@ h1{margin:0;font-size:22px;font-weight:800;letter-spacing:3px;color:#3DFF9A;text
 <label class="lab">BIRTHDAY<input class="in" id="birthday" placeholder="MM/DD" inputmode="numeric" maxlength="5"></label>
 <div class="err" data-err="birthday"></div>
 <div class="row"><label for="greeting">BOOT GREETING</label><input id="greeting" type="checkbox"></div>
+<div class="row"><label for="setup_pending">SETUP ON NEXT START</label><input id="setup_pending" type="checkbox"></div>
+<div class="note">THE NEXT TIME IT TURNS ON, THE RADAR ASKS FOR A NAME, A HOME ADDRESS, A LOOK, THEN SHOWS HOW TO USE IT. GOOD FOR A GIFT. MENU &gt; START OVER RUNS IT ANY TIME.</div>
 </div>
 </details>
 
@@ -216,6 +218,7 @@ function render() {
   const s = state;
   $("name").value = s.name || ""; $("birthday").value = s.birthday || "";
   $("greeting").checked = s.greeting;
+  $("setup_pending").checked = !!s.setup_pending;
   $("address").value = s.address || "";
   $("loclabel").textContent = s.lat == null ? "HOME NOT SET: RADAR NEEDS AN ADDRESS" :
      `${(s.location_label || "").toUpperCase().slice(0, 90)} (${s.lat.toFixed(3)}, ${s.lon.toFixed(3)})`;
@@ -269,7 +272,8 @@ function summaries() {
   const v = collect(), set = (k, text, warn) => {
     const el = $("sum_" + k); el.textContent = text; el.classList.toggle("warn", !!warn); };
   set("profile", [v.name.trim().toUpperCase() || "NO NAME", v.birthday && "BDAY " + v.birthday,
-                  !v.greeting && "GREETING OFF"].filter(Boolean).join(" · "), !v.name.trim());
+                  !v.greeting && "GREETING OFF", v.setup_pending && "SETUP NEXT START"]
+                  .filter(Boolean).join(" · "), !v.name.trim());
   if (state.lat == null) set("location", "HOME NOT SET", true);
   else set("location", `${v.range_nm} NM · ` +
            ((state.location_label || "").split(",")[0] || "HOME").toUpperCase());
@@ -321,6 +325,7 @@ function collect() {
   for (const [k] of meta.holidays) holidays[k] = $("h_" + k).checked;
   return {
     name: $("name").value, birthday: $("birthday").value, greeting: $("greeting").checked,
+    setup_pending: $("setup_pending").checked,
     address: $("address").value,
     range_nm: +picked("range_nm"), style: picked("style"), theme: picked("theme"),
     lcars_palette: picked("lcars_palette"),

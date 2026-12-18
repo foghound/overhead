@@ -1,11 +1,13 @@
 """Overhead radar: app loop, screen states, touch input."""
 
 import argparse
+import dataclasses
 import datetime as dt
 import logging
 import math
 import os
 import sys
+import threading
 import time
 
 from . import config, greeting, model, power
@@ -16,6 +18,7 @@ from .layouts.base import BootView, View, animate_dots, dots
 from .net.wifi import FakeBackend, WifiManager
 from .sdnotify import notify
 from .settings.store import Store
+from .setup_ui import STEPS, STYLE_NOTES, SetupUI
 from .settings.web import SettingsServer
 from .updater import RESTART_EXIT_CODE, Updater, parse_version
 from .wifi_ui import WifiUI
@@ -33,7 +36,13 @@ LOST_CLOSE_S = 60          # close the detail panel this long after a plane vani
 BOOT_MIN_S, BOOT_MAX_S = 4.0, 14.0
 FADE_S = 0.5
 STATES = ("boot", "flight", "aircraft", "aircraft2", "airport", "airport2", "weather", "conditions", "menu", "phone",
-          "about", "wifi", "wifi_entry", "power", "shutdown")
+          "about", "wifi", "wifi_entry", "power", "shutdown", "setup", "setup_address",
+          "setup_look", "guide1", "guide2", "guide3", "guide4", "startover", "setup_mode",
+          "reset")
+SETUP_STATES = {"setup": ("name", 0), "setup_address": ("address", 0), "setup_look": ("look", 0),
+                "guide1": ("guide", 0), "guide2": ("guide", 1), "guide3": ("guide", 2),
+                "guide4": ("guide", 3)}
+STARTOVER_STATES = {"startover": "choose", "setup_mode": "on", "reset": "reset"}
 WIFI_LOST_S = 45          # Wi-Fi down this long -> show the Wi-Fi setup page
 FORGET_CONFIRM_S = 4
 SHUTDOWN_DELAY_S = 2.0    # show "SHUTTING DOWN" this long before powering off
@@ -112,6 +121,15 @@ class App:
         self.locked = False             # LOCK: stay on this screen, keep this zoom
         self.side_hidden = False        # Console / LCARS: side column hidden
         self.cycle_at = None            # when the screens swap next (None: restart timer)
+        self.setup_ui = SetupUI()       # the welcome setup, after boot while setup_pending
+        self.setup_prev = "flight"
+        self.startover_page = "choose"  # MENU > START OVER: choose | on | reset
+        self._found = None              # an address lookup's answer, from its thread
+        self._previews = {}             # (style, palette, ..., size) -> small picture of the radar
+        self._preview_layouts = {}      # style -> a layout just for drawing those
+        if self.store.get("setup_pending") or getattr(args, "setup", False):
+            self.after_boot = "setup"   # new crew: name, home, look and the guide first
+            self.setup_ui.start(self.store.get("name"), self.store.get("address"))
 
     # ---------------------------------------------------------------- settings
     def settings(self):
@@ -326,6 +344,7 @@ class App:
                           self.style_names().get(s.get("style"), "COCKPIT") + ">", "text"),
                 "theme": ("theme", "PALETTE", self.theme(s).name + ">", "text"),
                 "glow": ("glow", "GLOW", s.get("glow", "soft").upper() + ">", "text"),
+                "startover": ("startover", "START OVER", "SETUP / RESET>", "warn"),
                 "phone": ("phone", "PHONE SETUP", "MORE SETTINGS>", "text"),
                 "wifi": self.wifi_menu_line(),
                 "update": ("update", f"SOFTWARE · V{config.read_version()}", upd, role),
@@ -343,7 +362,7 @@ class App:
             return ("wifi", "WI-FI", st.ssid.upper()[:13] + ">", "text")
         return ("wifi", "WI-FI", "SET UP>", "warn")
 
-    def build_view(self, s, now, wall, tracks):
+    def build_view(self, s, now, wall, tracks, preview=False):
         sel, lost = (None, False)
         if self.panel == "aircraft":
             sel, lost = self.selected_track(tracks, s, now)
@@ -379,7 +398,10 @@ class App:
             power_msg=self.power_msg, panel_page=self.panel_page,
             now=now, clock=wall, clock_ok=self.clock.synced, locked=self.locked,
             side_hidden=self.side_hidden, airports=airports, airport=airport, board=board,
-            selected_airport=self.selected_airport if airport else None)
+            selected_airport=self.selected_airport if airport else None,
+            setup_ui=self.setup_ui, startover=self.startover_page,
+            setup=self.setup_info(s, now, wall, tracks)
+            if self.screen == "setup" and not preview else {})
 
     # ---------------------------------------------------------------- boot
     def boot_lines(self, s):
@@ -414,7 +436,11 @@ class App:
             # chosen once per boot, after the clock is set (or we gave up waiting);
             # typing starts late only if we had to wait
             at = 0.0 if self._boot_synced else t
-            self._boot_greeting = (self.header(s, wall) if s["greeting"] else "", at)
+            if self.after_boot == "setup":
+                text = "WELCOME ABOARD"       # a new owner: the setup comes next
+            else:
+                text = self.header(s, wall) if s["greeting"] else ""
+            self._boot_greeting = (text, at)
         g, chosen_at = self._boot_greeting or ("", t)
         return BootView(theme=self.theme(s), version=config.read_version(), greeting=g,
                         lines=self.boot_lines(s), t=t,
@@ -564,6 +590,12 @@ class App:
         elif kind == "key" and self.screen in ("power", "shutdown"):
             self.pressed = (action[1], now + 0.18)
             self.power_key(action[1])
+        elif kind == "key" and self.screen == "setup":
+            self.pressed = (action[1], now + 0.18)
+            self.setup_key(action[1])
+        elif kind == "key" and self.screen == "startover":
+            self.pressed = (action[1], now + 0.18)
+            self.startover_key(action[1])
         elif kind == "key":
             name = action[1]
             self.pressed = (name, now + 0.18)
@@ -617,8 +649,15 @@ class App:
                 self.forget_pending = (None, 0.0)
             else:
                 self.forget_pending = (ssid, now)
+        elif kind == "kbd" and self.screen == "setup":
+            self.setup_ui.press(action[1])
         elif kind == "kbd":
             self.wifi_ui.press(action[1])
+        elif kind in ("setup_style", "setup_palette"):
+            self.setup_pick(kind, action[1])
+        elif kind == "startover":
+            self.pressed = (f"SO_{action[1].upper()}", now + 0.18)
+            self.startover_pick(action[1])
 
     # ---------------------------------------------------------------- wi-fi
     def open_wifi(self, reason):
@@ -672,6 +711,215 @@ class App:
             self.wifi.connect(ssid, ui.take_password(), hidden=hidden)
             ui.back_to_list()
 
+    # ---------------------------------------------------------------- welcome setup
+    def boot_into_setup(self):
+        """Replay the boot screen (WELCOME ABOARD), then the welcome setup."""
+        s = self.settings()
+        self.close_panel()
+        self.setup_ui.start(s.get("name"), s.get("address"))
+        self.after_boot = "setup"
+        self.start_boot(wait_for_data=False)
+
+    def setup_key(self, name):
+        ui = self.setup_ui
+        if name == "SETUP_BACK":
+            ui.back()
+        elif name == "SETUP_FIND" and ui.name == "address":
+            self.find_address()
+        elif name == "SETUP_SKIP":
+            if ui.name == "address":
+                ui.next()                 # home stays as it is; the phone page can set it
+            elif ui.name == "guide":
+                self.finish_setup()
+        elif name == "SETUP_DONE":
+            self.finish_setup()
+        elif name == "SETUP_NEXT":
+            if ui.name == "address" and (ui.find == "finding" or ui.address_changed()):
+                ui.next_when_found = True  # on once it's found; it stays here if it isn't
+                self.find_address()
+            elif ui.next():
+                self.finish_setup()
+
+    def find_address(self):
+        """Look the typed address up (the phone page's lookup), off the main loop."""
+        ui = self.setup_ui
+        if ui.find == "finding" or not ui.final_address():
+            return
+        query = ui.start_find()
+
+        def work():
+            from .data import geocode
+            try:
+                lat, lon, label = geocode.geocode(query)
+                self._found = ("found", query, label, lat, lon)
+            except LookupError:
+                self._found = ("missing", query)
+            except Exception as e:
+                log.warning("address lookup failed: %s", e.__class__.__name__)
+                self._found = ("failed", query)
+        threading.Thread(target=work, name="setup-geocode", daemon=True).start()
+
+    def check_setup(self):
+        """An address lookup came back: save it as home, and go on if NEXT asked to."""
+        res, self._found = self._found, None
+        if res is None:
+            return
+        ui = self.setup_ui
+        if res[0] != "found":
+            if res[1] == ui.final_address():
+                ui.not_found(failed=res[0] == "failed")
+            else:
+                ui.find = ""               # typed since: that answer is for an old address
+            return
+        _, query, label, lat, lon = res
+        if not ui.found_it(query, label, lat, lon):
+            return
+        try:
+            self.on_settings_changed(self.store.update(
+                {"address": query, "lat": lat, "lon": lon, "location_label": label}))
+        except Exception:      # a full SD card: carry on, the phone page can set it later
+            log.warning("couldn't save the address")
+        if ui.next_when_found and self.screen == "setup" and ui.name == "address":
+            ui.next()
+
+    def setup_pick(self, kind, key):
+        """A style or palette tapped on the look step: used right away."""
+        from .layouts import LAYOUTS
+        s = self.settings()
+        if kind == "setup_style":
+            if key in LAYOUTS:
+                self.on_settings_changed(self.store.update({"style": key}))
+            return
+        cls = LAYOUTS.get(s.get("style"), LAYOUTS["cockpit"])
+        if key in cls.palettes():
+            self.store.update({cls.PALETTE_SETTING: key})
+
+    def finish_setup(self):
+        """START RADAR (or SKIP GUIDE): keep the name, stop asking at start,
+        then greet them by it."""
+        try:
+            self.on_settings_changed(self.store.update(
+                {"name": self.setup_ui.final_name(), "setup_pending": False}))
+        except Exception:      # a full SD card: carry on with what's saved
+            log.warning("couldn't save the setup")
+        self.after_boot = "flight"
+        self.close_panel()
+        self.screen = "flight"
+        if self.settings()["greeting"]:
+            self.start_boot(wait_for_data=False)   # "GOOD MORNING, <NAME>", then the radar
+
+    def setup_info(self, s, now, wall, tracks):
+        """What the setup screen lists, the saved home, and a small picture of
+        the radar in the chosen style and palette (the size the page needs)."""
+        from .layouts import LAYOUTS, STYLE_NAMES
+        from .layouts.setup_page import GUIDE_SIZE, KEYS_SIZE, PREVIEW_SIZE
+        ui = self.setup_ui
+        style = s.get("style") if s.get("style") in LAYOUTS else "cockpit"
+        cls = LAYOUTS[style]
+        pals = cls.palettes()
+        cur = s.get(cls.PALETTE_SETTING)
+        cur = cur if cur in pals else next(iter(pals))
+        size = None
+        if ui.name == "look":
+            size = PREVIEW_SIZE
+        elif ui.name == "guide":
+            size = {0: GUIDE_SIZE, 2: KEYS_SIZE}.get(ui.guide_page)
+        home = None
+        if s.get("lat") is not None and s.get("lon") is not None:
+            home = (s.get("location_label") or s.get("address") or "HOME", s["lat"], s["lon"])
+        return {
+            "styles": [(k, n, STYLE_NOTES.get(k, "")) for k, n in STYLE_NAMES.items()],
+            "style": style, "palettes": list(pals.items()), "palette": cur,
+            "names": (STYLE_NAMES[style], pals[cur].name), "home": home,
+            "preview": self.setup_preview(s, style, now, wall, tracks, size) if size else None,
+        }
+
+    def setup_preview(self, s, style, now, wall, tracks, size):
+        """The flight screen in `style`, shrunk to `size`. Drawn once per
+        choice: on a Pi it takes a moment, and planes moving in a thumbnail
+        don't matter."""
+        import pygame
+        from .layouts import get_layout
+        from .layouts.cockpit import GLOW_LEVELS
+        key = (style, s.get("theme"), s.get("lcars_palette"), s.get("view"), s.get("glow"),
+               s.get("arc_heading"), s.get("range_nm"), bool(tracks),   # again once planes show
+               size)
+        surf = self._previews.get(key)
+        if surf is not None:
+            return surf
+        lay = self._preview_layouts.get(style)
+        if lay is None:
+            lay = self._preview_layouts[style] = get_layout(style, self.fonts)
+        lay.glow_k = GLOW_LEVELS.get(s.get("glow"), GLOW_LEVELS["soft"])
+        v = dataclasses.replace(
+            self.build_view(s, now, wall, tracks, preview=True), screen="flight", panel=None,
+            theme=lay.theme(s), menu={}, pressed=None, locked=False, side_hidden=False,
+            selected=None, setup={})
+        big = pygame.Surface((W, H), 0, 32)
+        try:
+            lay.render(big, v)
+        except Exception:      # a preview must never stop the setup
+            log.exception("setup preview failed")
+            big.fill(v.theme.bg)
+        surf = pygame.transform.smoothscale(big, size)
+        if len(self._previews) > 12:
+            self._previews.clear()
+        self._previews[key] = surf
+        return surf
+
+    # ---------------------------------------------------------------- start over
+    def open_startover(self):
+        """MENU > START OVER: setup mode, or reset all settings."""
+        if self.screen in ("flight", "weather"):
+            self.setup_prev = self.screen
+        self.close_panel()
+        self.startover_page = "on" if self.settings().get("setup_pending") else "choose"
+        self.screen = "startover"
+
+    def startover_pick(self, what):
+        if what == "mode":
+            try:
+                self.store.update({"setup_pending": True})
+            except Exception:
+                log.warning("couldn't turn setup mode on")
+                return
+            self.startover_page = "on"
+        elif what == "reset":
+            self.startover_page = "reset"   # asks first
+
+    def startover_key(self, name):
+        if name == "SO_BACK":               # back to the menu it came from
+            self.screen = self.setup_prev
+            self.panel = "menu"
+        elif name == "SO_DONE":
+            self.screen = self.setup_prev
+        elif name == "SO_OFF":
+            self.store.update({"setup_pending": False})
+            self.startover_page = "choose"
+        elif name == "SO_RESTART":
+            self.boot_into_setup()
+        elif name == "SO_CANCEL":
+            self.startover_page = "choose"
+        elif name == "SO_RESET":
+            self.reset_all()
+
+    def reset_all(self):
+        """RESET: factory settings (Wi-Fi, the phone's pairing and API keys
+        stay), then the welcome setup."""
+        try:
+            changed = self.store.reset()
+            changed += self.store.update({"setup_pending": True})
+        except Exception:
+            log.exception("reset failed")
+            self.startover_page = "choose"
+            return
+        self.on_settings_changed(changed)
+        self.locked = False
+        self.side_hidden = False
+        self.cycle_at = None
+        self.startover_page = "choose"
+        self.boot_into_setup()
+
     # ---------------------------------------------------------------- power
     def open_power(self):
         if self.screen in ("flight", "weather"):
@@ -711,7 +959,7 @@ class App:
     # ---------------------------------------------------------------- wi-fi (lost)
     def check_wifi(self, now):
         st = self.wifi.state
-        if not st.supported or self.screen in ("boot", "power", "shutdown"):
+        if not st.supported or self.screen in ("boot", "power", "shutdown", "setup", "startover"):
             return
         lost = (not st.connected and st.disconnected_since is not None
                 and now - st.disconnected_since > self.wifi_lost_s)
@@ -765,6 +1013,8 @@ class App:
                 self.applying = ("style", nxt, time.monotonic())
         elif item == "wifi":
             self.open_wifi("manual")
+        elif item == "startover":
+            self.open_startover()
 
     def handle(self, ev, view):
         import pygame
@@ -772,6 +1022,7 @@ class App:
             self.running = False
         elif ev.type == pygame.KEYDOWN:
             typing = self.screen == "wifi" and self.wifi_ui.mode == "entry"
+            naming = self.screen == "setup" and self.setup_ui.typing()
             ctrl = ev.mod & pygame.KMOD_CTRL
             if ctrl and ev.key in (pygame.K_EQUALS, pygame.K_PLUS, pygame.K_KP_PLUS):
                 self.zoom(-1)                      # Ctrl + plus zooms in
@@ -779,6 +1030,17 @@ class App:
                 self.zoom(+1)
             elif self.screen == "power" and ev.key == pygame.K_ESCAPE:
                 self.power_key("CANCEL")
+            elif self.screen == "setup" and ev.key == pygame.K_ESCAPE:
+                self.setup_key("SETUP_BACK")
+            elif self.screen == "startover" and ev.key == pygame.K_ESCAPE:
+                self.startover_key({"choose": "SO_BACK", "on": "SO_DONE"}.get(
+                    self.startover_page, "SO_CANCEL"))
+            elif self.screen == "setup" and ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                self.setup_key("SETUP_NEXT")
+            elif naming and ev.key == pygame.K_BACKSPACE:
+                self.setup_ui.press("BKSP")
+            elif naming and ev.unicode and ev.unicode.isprintable():
+                self.setup_ui.type(ev.unicode)   # a PC (or Bluetooth) keyboard types too
             elif typing and ev.key == pygame.K_ESCAPE:
                 self.wifi_key("CANCEL")
             elif typing and ev.key == pygame.K_BACKSPACE:
@@ -931,6 +1193,7 @@ class App:
                 if s["greeting"]:
                     self.start_boot(wait_for_data=False)  # good-morning replay
             self.check_wifi(now)
+            self.check_setup()
             self.check_cycle(now, s)
             self.check_shutdown(now)
             self.step_fade(dt_s)
@@ -1002,6 +1265,14 @@ class App:
                 self.wifi_ui.text = "sunshine42"
         elif state in ("power", "shutdown"):
             self.screen = state
+        elif state in SETUP_STATES:
+            self.setup_ui.start(s["name"] or ("DAD" if self.demo else ""), s.get("address"))
+            step, page = SETUP_STATES[state]
+            self.setup_ui.step, self.setup_ui.guide_page = STEPS.index(step), page
+            self.screen = "setup"
+        elif state in STARTOVER_STATES:
+            self.startover_page = STARTOVER_STATES[state]
+            self.screen = "startover"
         self.after_boot = "flight"
         self.render(s, now, wall, tracks)
         if self.panel == "aircraft":  # route lookups are async; render once more
@@ -1031,6 +1302,8 @@ def main(argv=None):
     p.add_argument("--state", default="flight", choices=STATES, help="screen for --screenshot")
     p.add_argument("--size", type=_size, metavar="WxH",
                    help="window/screenshot size, e.g. 800x480 to preview a smaller screen")
+    p.add_argument("--setup", action="store_true",
+                   help="open the welcome setup after the boot screen, as on a first start")
     p.add_argument("--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
