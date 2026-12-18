@@ -26,6 +26,7 @@ from .. import units as U
 from ..gfx import draw as D
 from ..gfx.text import ADD
 from ..greeting import clock_text
+from ..icons import ICON_CACHE, icon_for
 from .base import (AIRPORT_TABS, MENU_ROWS, Layout, airport_facts, airport_labels,
                    airport_symbols, board_empty, board_note, board_rows, fit_header, menu_columns,
                    nearest)
@@ -635,9 +636,14 @@ class Console(Layout):
         x0, x1, xc = box.x + 16, box.right - 16, box.x + 190
         rule = D.fade(th.active, 0.28)
         title = f"{ac.label} LOST" if v.selected_lost else ac.label
+        icon = 52                        # its type icon, top right, in its traffic color
+        col = th.emergency if ac.is_emergency else th.traffic.get(t.color, th.text)
+        img = ICON_CACHE.get(icon_for(ac, t.kind), icon, col)
+        if img is not None:
+            frame.blit(img, (x1 - icon, box.y + 14))
         size = 36
         tt = self.f.text(title, size, th.warn, "extrabold", 2)
-        while tt.width > x1 - x0 and size > 22:
+        while tt.width > x1 - x0 - icon - 12 and size > 22:
             size -= 2
             tt = self.f.text(title, size, th.warn, "extrabold", 2)
         tt.blit(frame, x0, box.y + 49)

@@ -7,6 +7,7 @@ PKG_DIR = Path(__file__).resolve().parent
 REPO_DIR = PKG_DIR.parent
 ASSETS_DIR = PKG_DIR / "assets"
 FONT_DIR = ASSETS_DIR / "fonts"
+ICON_DIR = ASSETS_DIR / "icons"
 
 # Where per-device files live (settings.json, caches). Defaults to the repo
 # root, where .gitignore keeps them out of commits and git checkouts.

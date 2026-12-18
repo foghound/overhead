@@ -34,6 +34,7 @@ from .. import config
 from .. import units as U
 from ..gfx import draw as D
 from ..greeting import clock_text
+from ..icons import ICON_CACHE, icon_for
 from ..stardate import stardate_text
 from ..themes import DEFAULT_LCARS, LCARS_PALETTES, LCARS_SLOTS, LCARS_UI, rgb
 from .base import (AIRPORT_TABS, MENU_ROWS, airport_facts, board_empty, board_note, board_rows,
@@ -541,9 +542,14 @@ class Lcars(Console):
         self._section(frame, CONTENT.y, "TRACK", self.c.a6)
         x0, x1, xc = SIDE_X, X1, SIDE_X + 150
         title = f"{ac.label} LOST" if v.selected_lost else ac.label
+        icon = 56                        # its type icon, right of the callsign
+        col = th.emergency if ac.is_emergency else th.traffic.get(t.color, th.text)
+        img = ICON_CACHE.get(icon_for(ac, t.kind), icon, col)
+        if img is not None:
+            frame.blit(img, (x1 - icon, CONTENT.y + 42))
         size = 52
         tt = self.t(title, size, th.warn)
-        while tt.width > x1 - x0 and size > 30:
+        while tt.width > x1 - x0 - icon - 10 and size > 30:
             size -= 2
             tt = self.t(title, size, th.warn)
         tt.blit(frame, x0, CONTENT.y + 92)

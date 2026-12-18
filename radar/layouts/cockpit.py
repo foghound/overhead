@@ -18,6 +18,7 @@ from .. import units as U
 from ..gfx import draw as D
 from ..gfx.text import ADD
 from ..greeting import clock_text
+from ..icons import ICON_CACHE, icon_for, icon_label
 from .base import (AIRPORT_TABS, MENU_ROWS, Layout, airport_facts, airport_labels,
                    airport_symbols, board_empty, board_note, board_rows, fit_header, menu_columns,
                    nearest)
@@ -42,6 +43,7 @@ WX_NAMES = ("LIGHT", "MOD", "HEAVY", "EXTREME")
 MENU_Y0, MENU_PITCH = 172, 66                # menu rows (label baselines)
 HEADER_SIZE = 28                             # greeting (top left) and time (top right)
 GLOW_LEVELS = {"off": 0.0, "soft": 0.45, "full": 1.0}
+ICON_SIZE = 96                               # aircraft panel: the type icon
 
 
 class Geom:
@@ -554,32 +556,33 @@ class Cockpit(Layout, WifiPage, PowerPage):
         ac = t.ac
         page = v.panel_page % 2
         title = f"{ac.label} LOST" if v.selected_lost else ac.label
-        r = self._title(frame, th, title, f"{page + 1}/2 >")
+        status, route = v.route
+        if page == 0:
+            # the aircraft's icon, its callsign and what it is, then the numbers
+            self._aircraft_heading(frame, th, t, title)
+            self.f.text("1/2 >", 15, th.label, "bold", 2).blit(frame, PX1, TITLE_Y, "right")
+        else:
+            self._title(frame, th, title, "2/2 >")
         self._buttons.append((pygame.Rect(PANEL.centerx, PANEL.y + 2, PANEL.w // 2 - 2, 56),
                               ("page",)))
-        status, route = v.route
         if page == 0:
             if status == "ok" and route:
                 o, d = route.origin, route.dest
-                self._pair(frame, th, 162, "ORIGIN", "DEST", o.icao or o.iata, d.icao or d.iata,
+                self._pair(frame, th, 246, "ORIGIN", "DEST", o.icao or o.iata, d.icao or d.iata,
                            th.selected, th.selected)
             else:
-                self._pair(frame, th, 162, "ORIGIN", "DEST", "----", "----", th.faint, th.faint)
-            self._pair(frame, th, 226, "TYPE", "REG", ac.type or "---", ac.reg or "---")
-            self._pair(frame, th, 290, "ALTITUDE", "GROUND SPD",
+                self._pair(frame, th, 246, "ORIGIN", "DEST", "----", "----", th.faint, th.faint)
+            self._pair(frame, th, 310, "ALTITUDE", "GROUND SPD",
                        U.altitude(ac.alt, units, ac.on_ground), U.speed(ac.gs, units),
                        th.active, th.active)
             sq_col = th.emergency if ac.is_emergency else (th.warn if t.highlight else th.text)
-            self._pair(frame, th, 354, "HEADING", "SQUAWK", U.heading(ac.track),
+            self._pair(frame, th, 374, "HEADING", "SQUAWK", U.heading(ac.track),
                        ac.squawk or "----", None, sq_col)
         else:
-            kind_txt = {"light": "LIGHT", "large": "AIRLINER", "heavy": "HEAVY",
-                        "rotor": "ROTOR", "military": "MILITARY", "glider": "GLIDER",
-                        "balloon": "BALLOON", "drone": "DRONE", "ground": "GROUND",
-                        "unknown": "UNKNOWN"}[t.kind]
             self._pair(frame, th, 162, "VERT SPD", "DISTANCE", U.vertical_speed(ac.vrate, units),
                        U.distance(t.dist, units))
-            self._pair(frame, th, 226, "CATEGORY", "BEARING", kind_txt, f"{round(t.bearing) % 360:03d}°")
+            self._pair(frame, th, 226, "REG", "BEARING", ac.reg or "---",
+                       f"{round(t.bearing) % 360:03d}°")
             from ..data.routes import short_airport_name
             ok = status == "ok" and route
             for y, label, ap in ((290, "FROM", route.origin if ok else None),
@@ -591,11 +594,36 @@ class Cockpit(Layout, WifiPage, PowerPage):
         if ac.is_emergency and v.flash_on:
             why = {"7500": "HIJACK", "7600": "RADIO FAILURE", "7700": "EMERGENCY"}.get(
                 ac.squawk, "EMERGENCY")
-            self.f.text(why, 19, th.emergency, "bold", 2).blit(frame, PX0, 428)
+            self.f.text(why, 19, th.emergency, "bold", 2).blit(frame, PX0, 444 if page == 0 else 428)
         self._return_key(frame, th)
         note = {"ok": "ROUTE MAY VARY", "pending": "LOOKING UP ROUTE"}.get(status,
                                                                          "ROUTE UNAVAILABLE")
         self.f.text(note, 15, th.grey, "regular", 2).blit(frame, PX1, PANEL.bottom - 22, "right")
+
+    def _aircraft_heading(self, frame, th, t, title, x0=None, y0=None):
+        """Top of the aircraft panel: its type icon in its traffic color, the
+        callsign beside it, and KIND · TYPE under that (as in the mockup)."""
+        x0 = PANEL.x if x0 is None else x0
+        y0 = PANEL.y if y0 is None else y0
+        ac = t.ac
+        col = th.emergency if ac.is_emergency else th.traffic.get(t.color, th.text)
+        img = ICON_CACHE.get(icon_for(ac, t.kind), ICON_SIZE, col)
+        if img is not None:
+            frame.blit(img, (x0 + 12, y0 + 10))
+        tx = x0 + 22 + ICON_SIZE
+        size = 30
+        room = PX1 - 70 - tx            # leave the page number room
+        tt = self.f.text(title, size, th.active, "extrabold", 2)
+        while tt.width > room and size > 20:
+            size -= 2
+            tt = self.f.text(title, size, th.active, "extrabold", 2)
+        tt.blit(frame, tx, y0 + 50)
+        line = icon_label(ac, t.kind)
+        sub = self.f.text(line, 17, th.label, "bold", 2)
+        if sub.width > PX1 - tx:
+            sub = self.f.text(line, 15, th.label, "bold", 1)
+        sub.blit(frame, tx, y0 + 82)
+        pygame.draw.line(frame, th.rule, (PX0 - 4, y0 + 118), (PX1 + 4, y0 + 118))
 
     def _panel_airport(self, frame, v):
         """The airport: name, where it is, its longest runway, then the planes
