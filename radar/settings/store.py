@@ -63,6 +63,7 @@ DEFAULTS = {
     "opensky_id": "",         # your own OpenSky API client ID and secret; same rules
     "opensky_secret": "",
     "seen_version": "",       # the version that last ran ("NOW WITH FEWER BUGS!" after an update)
+    "setup_pending": False,   # True: the next start opens the welcome setup (MENU > START OVER)
     # Advanced, only editable in settings.json:
     "adsb_url": "https://api.adsb.lol/v2/point/{lat}/{lon}/{radius}",
     "screen_off_cmd": "",
@@ -70,6 +71,10 @@ DEFAULTS = {
 }
 
 PRIVATE_KEYS = {"web_key", "adsb_key", "opensky_id", "opensky_secret"}
+# RESET ALL SETTINGS keeps these: the phone's pairing key, API keys, the
+# settings.json-only ones, and which version last ran.
+RESET_KEEPS = ("web_key", "seen_version", "adsb_key", "opensky_id", "opensky_secret", "adsb_url",
+               "screen_off_cmd", "screen_on_cmd")
 API_KEY_RE = re.compile(r"^[\x21-\x7e]{0,200}$")   # printable, no spaces
 
 
@@ -119,7 +124,8 @@ def validate(patch, current):
                     val = f"{m:02d}/{d:02d}"
                 out[key] = val
             elif key in ("greeting", "scanlines", "squawk_show_all", "squawk_vfr",
-                         "sleep_enabled", "auto_dim", "pixel_shift", "opensky", "airports"):
+                         "sleep_enabled", "auto_dim", "pixel_shift", "opensky", "airports",
+                         "setup_pending"):
                 out[key] = _bool(val)
             elif key == "holiday_country":
                 out[key] = str(val).strip().upper()[:2] or "US"
@@ -315,6 +321,22 @@ class Store:
             changed = [k for k, v in clean.items() if self._data.get(k) != v]
             if changed:
                 self._data.update(clean)
+                self._save()
+                self.revision += 1
+            return changed
+
+    def reset(self, keep=RESET_KEEPS):
+        """Back to DEFAULTS, keeping the `keep` keys; returns the changed keys."""
+        with self._lock:
+            new = copy.deepcopy(DEFAULTS)
+            for k in keep:
+                if k in self._data:
+                    new[k] = copy.deepcopy(self._data[k])
+            new["web_key"] = self._data["web_key"]
+            changed = sorted(k for k in set(self._data) | set(new)
+                             if self._data.get(k) != new.get(k))
+            if changed:
+                self._data = new
                 self._save()
                 self.revision += 1
             return changed

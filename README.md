@@ -14,6 +14,7 @@ More screens, in all three styles, are in [sample-images](sample-images/).
 - [Run it on a PC (development)](#run-it-on-a-pc-development)
 - [Screens](#screens)
   - [Styles](#styles)
+  - [Welcome setup](#welcome-setup)
   - [The greeting](#the-greeting)
 - [LCARS](#lcars)
   - [LCARS font](#lcars-font)
@@ -63,7 +64,7 @@ I'm new at futzing with hardware. If you read this and think the setup sucks, le
 
 Logs: `journalctl -u overhead -f`. Restart: `sudo systemctl restart overhead`.
 
-install.sh also lets the app manage Wi-Fi and power off the Pi, hides the login prompt on the screen, and runs `deploy/protect-sd.sh` to go easy on the SD card (logs and `/tmp` live in RAM, so logs reset every reboot). Use a decent A1 card.
+install.sh also lets the app manage Wi-Fi and power off the Pi, hides the login prompt and the boot text on the screen (so it goes straight to the radar; see boot messages over SSH w/ `journalctl -b`), and runs `deploy/protect-sd.sh` to go easy on the SD card (logs and `/tmp` live in RAM, so logs reset every reboot). Use a decent A1 card.
 
 ## Run it on a PC (development)
 
@@ -75,7 +76,9 @@ python -m venv .venv
 python -m radar --demo --windowed                  # sample traffic + weather, no network
 python -m radar --windowed                         # live data (set the address first)
 python -m radar --demo --windowed --size 800x480   # preview a smaller screen
-python -m radar --demo --screenshot out.png --state aircraft   # flight|aircraft|weather|conditions|menu|boot|wifi|wifi_entry
+python -m radar --demo --screenshot out.png --state aircraft   # flight|aircraft|weather|conditions|menu|boot|wifi|wifi_entry|setup|setup_address|setup_look|guide1-4|startover|setup_mode|reset
+python -m radar --demo --windowed --setup          # start in the welcome setup, like a first start
+python -m radar --demo --windowed --no-wifi        # start offline, to try the Wi-Fi steps (add --setup for the welcome)
 ```
 
 The phone page is on port 8080 (the MENU QR code has the address + key; a computer gets a box for the code shown under it). Esc quits, F12 saves a screenshot. In `--demo`, W fakes a Wi-Fi drop, and the fake networks' password is `radar1234`. Settings live in `settings.json` (git ignores it; set `OVERHEAD_DATA_DIR` to move it). Check new screens on the real panel, b/c a monitor shows them way bigger.
@@ -90,7 +93,7 @@ Tests: `pip install pytest`, then `python -m pytest`.
 | WX | Weather radar in airborne colors (green, yellow, red, magenta). Tap it for current conditions + the next 24 h |
 | RNG ▲ ▼ | Range, 5 to 120 NM. Pinch works too, or Ctrl + scroll on a PC |
 | LOCK | Stays on this screen at this zoom. Tap again to unlock |
-| MENU | View, style, palette, phone setup, Wi-Fi, updates, power, about |
+| MENU | View, style, palette, start over, phone setup, Wi-Fi, updates, power, about |
 
 ### Styles
 
@@ -101,6 +104,17 @@ MENU → STYLE switches between three (see them all in [sample-images](sample-im
 - LCARS: the Star Trek look (more below).
 
 Palettes: Default Neon, Mono Green, Desert Duo, Enterprise and Icing. Planes are colored by type, and red is saved for emergency squawks.
+
+### Welcome setup
+
+On first start (or after a reset) the radar asks for Wi-Fi first if it isn't online (SKIP goes on without it), then walks through four steps: type a name for the greeting, type the home address (FIND looks it up, or SKIP and set it on the phone later), pick a look (style + palette, w/ a little preview), then a 4-page HOW TO USE OVERHEAD guide. NEXT saves each step; START RADAR finishes it and greets you by name.
+
+MENU → START OVER has two options:
+
+- **Setup mode:** keeps every setting, but the radar boots into the setup screens until you finish them. RESTART NOW jumps in, TURN OFF cancels it.
+- **Reset all settings:** back to defaults and straight into setup. Wi-Fi, the phone pairing and API keys stay.
+
+Giving one as a gift? Set it up at home first (Wi-Fi, address), then turn on setup mode (MENU → START OVER, or tick PROFILE → SETUP ON NEXT START on the phone page, or put `"setup_pending": true` in `settings.json`). The next time it's plugged in, it says WELCOME ABOARD and goes straight into the setup. Finishing turns the setting off. To try it on a PC: `python -m radar --demo --windowed --setup`.
 
 ### The greeting
 
@@ -125,7 +139,7 @@ It stays under Picard's 78xxx until 2063. If this repo is still used in 2063, i'
 - Plug it in to turn it on. MENU → POWER has SLEEP and SHUT DOWN.
 - The Pi has no clock battery, so after a power cut the time shows `--:--` until it gets the time from the internet.
 - Radar and weather swap every 5 min so the screen doesn't burn in. Change it under POWER on the phone page, or LOCK to stop it.
-- If the Wi-Fi drops for 45 s, the Wi-Fi page opens. NetworkManager saves the passwords, not the app.
+- On start it waits up to 14 s for Wi-Fi, then loads the data. No Wi-Fi by then opens the Wi-Fi page, and connecting goes back to the start screen to load. If the Wi-Fi drops later for 45 s, the Wi-Fi page opens. NetworkManager saves the passwords, not the app.
 - MENU → ABOUT has a QR code to my GitHub (change `AUTHOR_URL` in `radar/config.py` if you fork this).
 
 ## Releasing an update
@@ -172,3 +186,5 @@ Heads up: the no-key limits are per IP, so running the radar on your PC at home 
 | Airports | [OurAirports](https://ourairports.com/data/) (public domain), downloaded once and saved on the Pi |
 
 Fonts: [Obel Mono](https://typographic.systems/obel-mono) and [Antonio](https://github.com/googlefonts/antonioFont), both under the SIL Open Font License 1.1 (license files in `radar/assets/fonts/`).
+
+Aircraft icons (the aircraft panel): shapes from [tar1090](https://github.com/wiedehopf/tar1090) (GPL-2.0-or-later) and the UFO from [Tabler Icons](https://github.com/tabler/tabler-icons) (MIT). They keep those licenses, not this repo's MIT: see `radar/assets/icons/LICENSES.txt`.

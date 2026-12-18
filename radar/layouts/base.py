@@ -17,7 +17,7 @@ from ..gfx import draw as D
 class View:
     settings: dict
     theme: object
-    screen: str = "flight"            # flight | weather | wifi | power | shutdown
+    screen: str = "flight"            # flight | weather | wifi | power | shutdown | setup | startover
     panel: str = None                 # None | aircraft | conditions | menu
     header: str = ""
     header_short: str = ""            # the greeting without the name, when the full one won't fit
@@ -47,6 +47,9 @@ class View:
     airport: tuple = None             # (airports.Airport, dist NM, bearing): the airport panel
     board: object = None              # board.Board: its INBOUND / OUTBOUND lists
     selected_airport: str = None      # its code, drawn highlighted on the scope
+    setup_ui: object = None           # setup_ui.SetupUI
+    setup: dict = field(default_factory=dict)   # welcome setup: choices and preview
+    startover: str = None             # START OVER page: choose | on | reset
 
 
 @dataclass
@@ -79,11 +82,13 @@ def animate_dots(text, t):
 
 # The setup menu, the same in every layout: (left column, right column).
 # "own" is the layout's own first item (Cockpit: VIEW; Console: RANGE, since
-# it has no RNG keys). The left column's last row stays free for the update
-# message.
-MENU_GRID = (("own", "style", "theme", "glow"),
+# it has no RNG keys). The update message goes under the left column.
+MENU_GRID = (("own", "style", "theme", "glow", "startover"),
              ("wifi", "update", "power", "phone", "about"))
 MENU_ROWS = 5
+
+# Full screens every layout borrows from Cockpit.
+DELEGATED = ("wifi", "power", "shutdown", "setup", "startover")
 
 
 def menu_columns(items, own):
@@ -113,6 +118,7 @@ class Layout:
     ("select", hex) | ("close",) | ("conditions",) | ("menu", item) | ("page",)
     ("airport", code) | ("tab", index)
     ("wifi_net", ssid) | ("wifi_forget", ssid) | ("kbd", key)
+    ("setup_style", style) | ("setup_palette", key) | ("startover", "mode" | "reset")
     """
 
     def render(self, frame, view):

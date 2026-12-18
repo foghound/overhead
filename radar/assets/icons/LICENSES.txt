@@ -1,0 +1,35 @@
+Aircraft type icons for Overhead (radar/assets/icons/)
+
+All icons are white on a transparent background, 256 x 256 PNG. The app tints
+them to each palette's traffic color.
+
+These icon files are NOT covered by the repo's MIT license. Each one keeps the
+license of the artwork it was drawn from:
+
+File                 Source shape                     License
+-------------------  -------------------------------  -------------------
+small_prop.png       tar1090 "cessna"                 GPL-2.0-or-later
+small_jet.png        tar1090 "jet_swept"              GPL-2.0-or-later
+airliner.png         tar1090 "airliner"               GPL-2.0-or-later
+heavy.png            tar1090 "heavy_2e"               GPL-2.0-or-later
+fast_jet.png         tar1090 "hi_perf" (F-16 shape    GPL-2.0-or-later
+                     contributed by alkissack)
+helicopter.png       tar1090 "helicopter"             GPL-2.0-or-later
+glider.png           tar1090 "glider"                 GPL-2.0-or-later
+balloon.png          tar1090 "balloon"                GPL-2.0-or-later
+ultralight.png       tar1090 "cessna", drawn smaller  GPL-2.0-or-later
+                     (tar1090 uses it for ultralights)
+drone.png            tar1090 "uav"                    GPL-2.0-or-later
+ground_vehicle.png   tar1090 "ground_service"         GPL-2.0-or-later
+ufo_unknown.png      Tabler Icons "ufo" (filled),     MIT
+                     with a "?" added
+
+tar1090 by Matthias Wirth, https://github.com/wiedehopf/tar1090
+(shapes from html/markers.js, commit 9e1b6a4). Full license text:
+LICENSE-GPL-2.0-tar1090.txt
+
+Tabler Icons v3.57.0 by Pawel Kuna, https://github.com/tabler/tabler-icons
+Full license text: LICENSE-MIT-tabler.txt
+
+The "?" on ufo_unknown.png is set in Obel Mono Bold (SIL OFL 1.1, already
+bundled in radar/assets/fonts/).
