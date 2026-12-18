@@ -45,9 +45,11 @@ def squawk_of(cs, sq, emergency):
 
 ROUTES = {
     "AAL1957": Route(Airport("KDCA", "DCA", "Ronald Reagan Washington National Airport", "Washington"),
-                     Airport("KORD", "ORD", "Chicago O'Hare International Airport", "Chicago")),
+                     Airport("KORD", "ORD", "Chicago O'Hare International Airport", "Chicago"),
+                     "American Airlines"),
     "UAL622": Route(Airport("KDEN", "DEN", "Denver International Airport", "Denver"),
-                    Airport("KBOS", "BOS", "Boston Logan International Airport", "Boston")),
+                    Airport("KBOS", "BOS", "Boston Logan International Airport", "Boston"),
+                    "United Airlines"),
     "BAW217": Route(Airport("EGLL", "LHR", "London Heathrow Airport", "London"),
                     Airport("KIAD", "IAD", "Washington Dulles International Airport", "Washington")),
     # so the airport panel has INBOUND and OUTBOUND traffic at O'Hare and Midway

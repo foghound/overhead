@@ -14,11 +14,13 @@ from . import config, greeting, model, power
 from .clock import ClockSync
 from .data import board as airport_board
 from .data.routes import RouteCache
+from .flyover import Flyover
 from .layouts.base import BootView, View, animate_dots, dots
 from .net.wifi import FakeBackend, WifiManager
 from .sdnotify import notify
 from .settings.store import Store
 from .setup_ui import STEPS, STYLE_NOTES, SetupUI
+from .skywords import SkyWords
 from .settings.web import SettingsServer
 from .updater import RESTART_EXIT_CODE, Updater, parse_version
 from .wifi_ui import WifiUI
@@ -30,6 +32,8 @@ FPS_ANIM, FPS_IDLE = 15, 5
 PINCH_STEP = 1.3          # fingers spread or close this much: one range step
 STUCK_FINGER_S = 3.0      # a finger silent this long is assumed lifted
 DEMO_CYCLE_S = 30         # --demo swaps radar and weather this often, to see it work
+DEMO_FLYOVER_S = 60       # --demo talks about planes and weather this often
+WX_STALE_S = 20 * 60      # a radar picture older than this is out of date
 APPLY_SHOW_S = 0.6        # a setting that rebuilds the screen shows . . . this long first
 SWIPE_PX = 40             # a finger that slides further isn't a tap
 LOST_CLOSE_S = 60          # close the detail panel this long after a plane vanishes
@@ -111,6 +115,9 @@ class App:
         self._header_key = None
         self._header = ""
         self._header_short = ""
+        self._header_kind = ""
+        often = (DEMO_FLYOVER_S, DEMO_FLYOVER_S) if self.demo else ()
+        self.flyover, self.skywords = Flyover(*often), SkyWords(*often)
         self.updated_mono = self.note_version()   # when an update first ran, or None
         self._qr = (None, None)
         self._last_finger = 0.0
@@ -186,12 +193,31 @@ class App:
                s.get("holiday_state", ""), tuple(sorted((s.get("holidays") or {}).items())),
                updated_at is not None, synced)
         if key != self._header_key:
-            self._header, self._header_short = greeting.header_parts(
-                wall, s["name"], s["birthday"], s["holiday_country"], clock_ok=synced,
-                holidays_on=s.get("holidays"), updated_at=updated_at,
-                state=s.get("holiday_state", ""))
+            args = (wall, s["name"], s["birthday"], s["holiday_country"])
+            kw = {"holidays_on": s.get("holidays"), "updated_at": updated_at,
+                  "state": s.get("holiday_state", "")}
+            self._header, self._header_short = greeting.header_parts(*args, clock_ok=synced, **kw)
+            self._header_kind = greeting.pick(*args, **kw).kind if synced else ""
             self._header_key = key
         return self._header
+
+    def header_now(self, s, now, wall, tracks, airports=()):
+        """(full, short) for the top of the screen: the greeting, or now and
+        then one about a plane (flight screen) or the weather (weather screen)."""
+        usual = self.header(s, wall), self._header_short
+        if (self.screen not in ("flight", "weather") or self.args.screenshot
+                or self._header_kind not in greeting.INTERRUPTIBLE):
+            return usual
+        if self.screen == "weather":
+            w = self.weather
+            fresh = self.demo or now - w.radar_ok_time <= WX_STALE_S
+            return self.skywords.update(
+                now, None if w.cond_error else w.conditions, w.radar if fresh else None,
+                tracks, (s["name"] or "").strip().upper()) or usual
+        return self.flyover.update(
+            now, wall.hour, tracks, self.routes, s["units"], airports,
+            lambda code: (self.airports.info(code, s.get("lat"), s.get("lon")) or (None,))[0]
+        ) or usual
 
     # ---------------------------------------------------------------- pygame
     def use_framebuffer(self):
@@ -301,7 +327,7 @@ class App:
             return ("SET HOME: MENU", "warn")
         if w.radar is None:
             return ("WX OFFLINE", "warn") if w.radar_error else ("ACQUIRING", "dim")
-        if now - w.radar_ok_time > 20 * 60:
+        if now - w.radar_ok_time > WX_STALE_S:
             return ("WX STALE", "warn")
         return (w.radar.source, "dim")
 
@@ -387,10 +413,11 @@ class App:
             else:
                 board = airport_board.build(airport[0], airport[1], airport[2], tracks,
                                             self.routes)
+        header, header_short = self.header_now(s, now, wall, tracks, airports)
         return View(
             settings=s, theme=theme, screen=self.screen if self.screen != "boot" else
-            self.after_boot, panel=self.panel, header=self.header(s, wall),
-            header_short=self._header_short, tracks=tracks,
+            self.after_boot, panel=self.panel, header=header,
+            header_short=header_short, tracks=tracks,
             selected=sel, selected_lost=lost, route=route,
             feed_status=self.feed_status(s, now), wx_radar=self.weather.radar,
             wx_status=self.wx_status(s, now), conditions=self.weather.conditions,

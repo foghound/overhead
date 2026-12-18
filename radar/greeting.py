@@ -1,19 +1,28 @@
-"""Picks the greeting: birthday, the day's holidays and messages, an update,
-now-and-then extras, then the time of day.
+"""Picks the greeting for the hour.
+
+A birthday has the day to itself, but for a couple of fun lines. Holidays and
+the day's messages (Election Day, equality) get the even hours. Every other
+hour follows a plan made for the whole day (_day_plan):
+  time    one greeting in each block of the day, GOOD MORNING or a line
+  fun     FUN_A_DAY of them, dealt from a shuffled deck (fewer on busy days)
+  travel  one in the travel seasons
+  hello   general hellos in the hours left over
+so that the same kind seldom comes twice in a row. For an hour after an update
+it says so instead.
 
 Holidays can each be turned off on the phone page (setting "holidays":
 {id: False}). The equality and Election Day messages, the travel-season
 and after-update lines and the fun ones can't.
 
 Every choice depends only on the date and the hour, so the greeting holds
-still for the hour and changes on the hour; a day with several messages
-takes turns through them.
+still for the hour and changes on the hour.
 """
 
 import datetime as dt
 import functools
 import hashlib
 import logging
+import random
 import re
 import warnings
 from dataclasses import dataclass
@@ -104,9 +113,6 @@ LONG = {
     "ramadan": ("RAMADAN MUBARAK, {name}", "RAMADAN KAREEM, {name}",
                 "WISHING YOU A BLESSED RAMADAN"),
 }
-# A month is long to give up good morning for: these take turns with the
-# usual greeting instead of replacing it.
-SHARES_THE_DAY = {"ramadan"}
 
 # Days with their own messages; these can't be turned off.
 EQUALITY = ("STAND UP FOR EQUALITY IN YOUR COMMUNITY!", "SUPPORT MARGINALIZED CREATORS!")
@@ -120,7 +126,11 @@ FUN = (
     "BEAM ME UP!",
     "0% SUGAR!",
     "FAT-FREE!",
-    "MY MOM SAID IT'S NEAT!",
+    "MY MOM SAID THIS IS NEAT!",
+    "PLEASE DON'T FEED THE AIRPLANES!",
+    "HAVE YOU TRIED TURNING IT OFF AND ON AGAIN?",
+    "GROUND CONTROL TO MAJOR {name}",
+    "THERE'S A SNAKE IN MY CODE!",
     "SUPPORT YOUR LOCAL DEV!",
     "AWESOME!",
     "SPECTACULAR!",
@@ -129,17 +139,47 @@ FUN = (
     "NOW WITH FEWER KLINGONS!",
     "NOW WITH MORE VULCANS!",
     "DON'T BLAME THE ENGINEER!",
+    "DON'T BLAME THE DEVELOPER!",
     "HOME-COOKED CODE!",
 )
-TRAVEL_ODDS = 6    # in the travel seasons, about 1 hour in 6
-FUN_ODDS = 12      # all year, about 1 hour in 12 (2 a day)
+AWAKE = range(6, 23)      # fun and travel lines keep to these hours
+FUN_A_DAY = 4
+FUN_ON_BUSY_DAYS = 2      # birthdays, holidays, Election Day and equality days
+HELLOS = (
+    "HELLO, {name}",
+    "HI THERE, {name}",
+    "WELCOME ABOARD, {name}",
+    "HAPPY {weekday}, {name}",
+    "ALL SYSTEMS GO, {name}",
+    "THIS IS YOUR CAPTAIN SPEAKING",
+)
+# Lines for the time of day: (first hour, hours, lines). Each block gets one
+# hour a day: one of these, or the plain GOOD MORNING and so on.
+TIME_LINES = (
+    (4, 3, ("RISE AND SHINE, {name}", "THE EARLY BIRD GETS THE RUNWAY", "BEAT THE SUN UP, {name}?",
+            "FIRST FLIGHTS ARE ROLLING OUT")),
+    (7, 5, ("CLEARED FOR TAKEOFF, {name}", "TRAY TABLES UP", "NOW BOARDING: TODAY")),
+    (12, 2, ("LUNCH IS NOW BEING SERVED",)),
+    (14, 3, ("NOW AT CRUISING ALTITUDE", "TIME FOR A SNACK CART", "HALFWAY THERE, {name}",
+             "STRETCH YOUR LEGS, {name}")),
+    (17, 4, ("WELCOME HOME, {name}", "BEGINNING OUR DESCENT INTO EVENING",
+             "YOU'VE ARRIVED AT YOUR EVENING", "SIT BACK AND RELAX, {name}")),
+    (21, 2, ("CABIN LIGHTS ARE DIMMED", "PREPARE FOR LANDING IN BED",
+             "TIME TO POWER DOWN, {name}?")),
+    (23, 5, ("ON THE RED-EYE, {name}?", "NIGHT SHIFT, {name}?", "STILL UP?",
+             "THE TOWER'S STILL AWAKE TOO")),      # past midnight
+)
+PLAIN_ODDS = 2            # the plain one about 1 time in 2
+# kinds a line about a plane or the weather may interrupt (flyover.py, skywords.py):
+# not the equality and Election Day messages, or the after-update line
+INTERRUPTIBLE = {"time", "hello", "fun", "travel", "holiday", "birthday"}
 
 
 @dataclass(frozen=True)
 class Greeting:
     text: str      # with the name, if this kind takes one
     short: str     # without the name (when the full one doesn't fit)
-    kind: str      # birthday | update | holiday | special | travel | fun | time
+    kind: str      # birthday | update | holiday | special | travel | fun | hello | time
 
 
 def _nth_weekday(year, month, weekday, n):
@@ -421,6 +461,95 @@ def time_of_day_greeting(hour):
     return "UP LATE"
 
 
+@functools.lru_cache(maxsize=32)
+def _time_slots(day, busy, busy_next):
+    """{hour: text} for the blocks that start on `day`; past midnight the hours
+    go on from 24. On a busy day the even hours are taken."""
+    out, last = {}, None
+    for start, hours, lines in TIME_LINES:
+        free = [h for h in range(start, start + hours)
+                if h % 2 or not (busy if h < 24 else busy_next)]
+        # not right after the last one, nor right before tomorrow's first
+        apart = [h for h in free if h - 1 != last and h != 27]
+        free = apart or free
+        last = free[_roll(day, start, "time hour") % len(free)]
+        if _roll(day, start, "plain") % PLAIN_ODDS == 0:
+            out[last] = time_of_day_greeting(last % 24) + ", {name}"
+        else:
+            out[last] = lines[_roll(day, start, "time line") % len(lines)]
+    return out
+
+
+def fun_line(n):
+    """The nth fun line ever. Each pass through FUN is shuffled, in two halves
+    that stay the same, so a line is never back soon after the last pass."""
+    deck, i = divmod(n, len(FUN))
+    rng = random.Random(f"fun {deck}")
+    first, second = list(FUN[::2]), list(FUN[1::2])
+    rng.shuffle(first)
+    rng.shuffle(second)
+    return (first + second)[i]
+
+
+def _fun_hours(day, hours, count):
+    """{hour: text} for the first `count` of `hours`, in the day's order."""
+    return {h: fun_line(day.toordinal() * FUN_A_DAY + i)
+            for i, h in enumerate(sorted(hours[:count]))}
+
+
+@functools.lru_cache(maxsize=32)
+def _birthday_fun(day):
+    """{hour: text}: the fun lines on a birthday."""
+    first = AWAKE[0] + 1 + _roll(day, 0, "birthday") % 7        # 7 to 13
+    return _fun_hours(day, [first, first + 2 + _roll(day, 1, "birthday") % 7],
+                      FUN_ON_BUSY_DAYS)
+
+
+@functools.lru_cache(maxsize=32)
+def _day_plan(day, busy_before, busy, busy_after):
+    """[(kind, text)] for each hour. busy: a day with holidays or messages of
+    its own, which take the even hours (then those are None)."""
+    plan = [None] * 24
+    for h, text in _time_slots(day, busy, busy_after).items():
+        if h < 24:
+            plan[h] = ("time", text)
+    for h, text in _time_slots(day - dt.timedelta(days=1), busy_before, busy).items():
+        if h >= 24:
+            plan[h - 24] = ("time", text)
+    open_hours = [h for h in range(24) if plan[h] is None and (h % 2 or not busy)]
+    awake = [h for h in open_hours if h in AWAKE]
+    fun = FUN_ON_BUSY_DAYS if busy else FUN_A_DAY
+    travel = 1 if travel_season(day) and not busy else 0
+
+    # deal the hours a number of ways and keep the one with the fewest
+    # neighbours of the same kind
+    rng, best = random.Random(f"plan {day.isoformat()}"), None
+    for _ in range(100):
+        rng.shuffle(awake)
+        kinds = [p and p[0] for p in plan]
+        for h in open_hours:
+            kinds[h] = "hello"
+        for i, h in enumerate(awake[:fun + travel]):
+            kinds[h] = "fun" if i < fun else "travel"
+        same = sum(kinds[h] == kinds[h + 1] for h in AWAKE[:-1])
+        if best is None or same < best[0]:
+            best = (same, list(awake))
+        if same == 0:
+            break
+    awake = best[1]
+    for h, text in _fun_hours(day, awake, fun).items():
+        plan[h] = ("fun", text)
+    for h in awake[fun:fun + travel]:
+        plan[h] = ("travel", TRAVEL)
+    weekday = day.strftime("%A").upper()
+    n = _roll(day, 0, "hello")
+    for h in open_hours:
+        if plan[h] is None:
+            n += 1
+            plan[h] = ("hello", HELLOS[n % len(HELLOS)].replace("{weekday}", weekday))
+    return plan
+
+
 def _with_name(text, name):
     return f"{text}, {name}" if name else text
 
@@ -438,43 +567,53 @@ def pick(now, name="", birthday="", country="US", holidays_on=None, updated_at=N
     """The greeting for this hour. holidays_on: {id: False} turns holidays off.
     updated_at: when this version was first started after an update.
     state: the home address's state ("VA"), for Election Day in odd years.
-    surprises: False leaves out the travel and fun messages (for tests)."""
+    surprises: False is just birthdays, holidays, messages and GOOD MORNING
+    and so on, for the setup screen and tests."""
     name = (name or "").strip().upper()
     day, hour = now.date(), now.hour
     if is_birthday(day, birthday):
+        if surprises and hour in _birthday_fun(day):
+            return _fun(_birthday_fun(day)[hour], name)
         return Greeting(_with_name("HAPPY BIRTHDAY", name), "HAPPY BIRTHDAY", "birthday")
-    on = holidays_on or {}
-    todays = [("holiday", hid) for hid in holiday_dates(day.year, country or "US").get(day, [])
-              if on.get(hid, True)]
-    if any(hid in SHARES_THE_DAY for _, hid in todays):
-        todays.append(("usual", None))
-    todays += [("special", m) for m in special_messages(day, country, state)]
-    if todays:
-        kind, what = todays[hour % len(todays)]   # several: take turns, hour by hour
+
+    def messages(d):
+        on = holidays_on or {}
+        return [("holiday", hid) for hid in holiday_dates(d.year, country or "US").get(d, [])
+                if on.get(hid, True)] + [("special", m) for m in special_messages(d, country, state)]
+    todays = messages(day)
+    if todays and hour % 2 == 0:
+        turn = hour // 2
+        kind, what = todays[turn % len(todays)]   # several: take turns
         if kind == "holiday" and what in LONG:
             n = holiday_day(day, what, country)
             texts = LONG[what]
             # its own turns go through its greetings, starting somewhere new each day
-            text = texts[(hour // len(todays) + n - 1) % len(texts)].replace("{day}", str(n))
+            text = texts[(turn // len(todays) + n - 1) % len(texts)].replace("{day}", str(n))
             full, short = _message(text, name)
             return Greeting(full, short, kind)
         if kind == "holiday":
             text = HOLIDAY_TEXT[what]
             return Greeting(_with_name(text, name), text, kind)
-        if kind == "special":
-            full, short = _message(what, name)
-            return Greeting(full, short, kind)
-        # "usual": on to the everyday greeting below
-    # just updated: says so for an hour, but a holiday or special day comes first
+        full, short = _message(what, name)
+        return Greeting(full, short, kind)
+    # just updated: says so for an hour, but a holiday or special message comes first
     if updated_at is not None and dt.timedelta(0) <= now - updated_at < UPDATED_FOR:
         return Greeting(UPDATED, UPDATED, "update")
-    if surprises and travel_season(day) and _roll(day, hour, "travel") % TRAVEL_ODDS == 0:
-        return Greeting(TRAVEL, TRAVEL, "travel")
-    if surprises and _roll(day, hour, "fun") % FUN_ODDS == 0:
-        text = FUN[_roll(day, hour, "which") % len(FUN)]
-        return Greeting(text, text, "fun")
-    text = time_of_day_greeting(hour)
-    return Greeting(_with_name(text, name), text, "time")
+    if not surprises:
+        text = time_of_day_greeting(hour)
+        return Greeting(_with_name(text, name), text, "time")
+    one = dt.timedelta(days=1)
+    kind, text = _day_plan(day, bool(messages(day - one)), bool(todays),
+                           bool(messages(day + one)))[hour]
+    if kind == "fun":
+        return _fun(text, name)
+    full, short = _message(text, name)
+    return Greeting(full, short, kind)
+
+
+def _fun(text, name):
+    # with no name set, Major Tom
+    return Greeting(text.replace("{name}", name or "TOM"), text.replace("{name}", "TOM"), "fun")
 
 
 def pick_greeting(now, birthday="", country="US", **kw):

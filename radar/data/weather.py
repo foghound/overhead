@@ -95,6 +95,7 @@ class Conditions:
     visibility_m: float = None
     forecast: tuple = field(default=())   # (hour "HH", temp, pop)
     units: str = "imperial"
+    is_day: bool = None     # None: not known
 
 
 WMO = {0: "CLEAR", 1: "MAINLY CLR", 2: "PTLY CLDY", 3: "OVERCAST", 45: "FOG", 48: "FRZ FOG",
@@ -177,7 +178,8 @@ def parse_conditions(data, units):
         wind_dir=cur.get("wind_direction_10m"), wind=cur.get("wind_speed_10m"),
         gust=cur.get("wind_gusts_10m"), precip_1h=precip,
         humidity=cur.get("relative_humidity_2m"), pressure_hpa=pres, pressure_trend=trend,
-        visibility_m=vis, forecast=tuple(forecast), units=units)
+        visibility_m=vis, forecast=tuple(forecast), units=units,
+        is_day=None if cur.get("is_day") is None else bool(cur["is_day"]))
 
 
 def fetch_conditions(lat, lon, units):
@@ -185,7 +187,7 @@ def fetch_conditions(lat, lon, units):
     params = {
         "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}",
         "current": "temperature_2m,relative_humidity_2m,weather_code,pressure_msl,"
-                   "wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility",
+                   "wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,is_day",
         "hourly": "temperature_2m,precipitation_probability,precipitation,pressure_msl",
         "daily": "temperature_2m_max,temperature_2m_min",
         "temperature_unit": "celsius" if metric else "fahrenheit",
