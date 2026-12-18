@@ -17,14 +17,14 @@ from radar.settings.store import DEFAULTS, Store, ValidationError, validate
     (dt.datetime(2026, 12, 25, 8), "MERRY CHRISTMAS"),
     (dt.datetime(2026, 12, 24, 20), "MERRY CHRISTMAS EVE"),
     (dt.datetime(2027, 1, 1, 10), "HAPPY NEW YEAR"),
-    (dt.datetime(2026, 11, 26, 13), "HAPPY THANKSGIVING"),
-    (dt.datetime(2027, 6, 20, 9), "HAPPY FATHER'S DAY"),
+    (dt.datetime(2026, 11, 26, 14), "HAPPY THANKSGIVING"),
+    (dt.datetime(2027, 6, 20, 10), "HAPPY FATHER'S DAY"),
     (dt.datetime(2026, 11, 11, 10), "HONORING VETERANS TODAY"),
     (dt.datetime(2026, 9, 7, 10), "HAPPY LABOR DAY"),
     (dt.datetime(2026, 7, 4, 10), "HAPPY 4TH OF JULY"),
     (dt.datetime(2026, 4, 5, 10), "HAPPY EASTER"),
     (dt.datetime(2026, 5, 10, 10), "HAPPY MOTHER'S DAY"),
-    (dt.datetime(2026, 12, 9, 14), "HAPPY HANUKKAH"),
+    (dt.datetime(2026, 12, 9, 16), "HAPPY HANUKKAH"),
     (dt.datetime(2026, 11, 8, 10), "HAPPY DIWALI"),
     (dt.datetime(2026, 9, 12, 10), "SHANAH TOVAH"),
     (dt.datetime(2026, 3, 20, 10), "EID MUBARAK"),
@@ -44,6 +44,23 @@ def test_independence_day_elsewhere_is_not_the_4th():
                                   surprises=False)[1] == "time"
 
 
+def test_mothers_and_fathers_day_follow_the_country():
+    assert greeting.mothers_day(2026) == dt.date(2026, 5, 10)
+    assert greeting.fathers_day(2026) == dt.date(2026, 6, 21)
+    assert greeting.mothers_day(2026, "GB") == dt.date(2026, 3, 15)     # Mothering Sunday
+    assert greeting.mothers_day(2026, "FR") == dt.date(2026, 5, 31)
+    assert greeting.mothers_day(2023, "FR") == dt.date(2023, 6, 4)      # Pentecost moved it
+    assert greeting.mothers_day(2026, "MX") == dt.date(2026, 5, 10)
+    assert greeting.fathers_day(2026, "AU") == dt.date(2026, 9, 6)
+    assert greeting.fathers_day(2026, "DE") == dt.date(2026, 5, 14)     # Ascension Day
+    assert greeting.fathers_day(2026, "IT") == dt.date(2026, 3, 19)
+    # not listed: the US days
+    assert greeting.mothers_day(2026, "ZZ") == dt.date(2026, 5, 10)
+    days = greeting.holiday_dates(2026, "GB")
+    assert "mothers_day" in days[dt.date(2026, 3, 15)]
+    assert "mothers_day" not in days.get(dt.date(2026, 5, 10), [])
+
+
 def test_holidays_can_be_turned_off():
     when = dt.datetime(2026, 6, 21, 10)            # Father's Day
     assert greeting.pick_greeting(when, surprises=False)[0] == "HAPPY FATHER'S DAY"
@@ -51,10 +68,18 @@ def test_holidays_can_be_turned_off():
     assert greeting.pick_greeting(when, holidays_on=off, surprises=False)[1] == "time"
 
 
-def test_two_holidays_take_turns_by_the_hour():
+def test_holidays_and_messages_get_half_the_day():
+    for day, kind in ((dt.date(2026, 12, 25), "holiday"), (dt.date(2026, 11, 3), "special"),
+                      (dt.date(2026, 2, 1), "special")):
+        kinds = [greeting.pick(dt.datetime.combine(day, dt.time(h)), surprises=False).kind
+                 for h in range(24)]
+        assert kinds == [kind, "time"] * 12, day
+
+
+def test_two_holidays_take_turns():
     # Christmas 2027 is also a day of Hanukkah
     seen = [greeting.pick_greeting(dt.datetime(2027, 12, 25, h), surprises=False)[0]
-            for h in range(8, 12)]
+            for h in range(8, 16, 2)]
     assert seen[0] == seen[2] == "MERRY CHRISTMAS"
     assert {seen[1], seen[3]} <= {t.replace(", {name}", "").replace("{day}", "1")
                                   for t in greeting.LONG["hanukkah"]}
@@ -75,7 +100,7 @@ def test_hanukkah_over_new_years_keeps_counting():
 
 
 def test_long_holidays_have_several_greetings():
-    texts = {greeting.pick(dt.datetime(2026, 12, 7, h), "dad").text for h in range(24)}
+    texts = {greeting.pick(dt.datetime(2026, 12, 7, h), "dad").text for h in range(0, 24, 2)}
     assert texts == {"HAPPY HANUKKAH, DAD", "CHAG SAMEACH, DAD", "DAY 3 OF HANUKKAH",
                      "HAPPY FESTIVAL OF LIGHTS", "SPIN THE DREIDEL!", "PASS THE LATKES!"}
 
@@ -95,7 +120,7 @@ def test_equality_days_cant_be_turned_off():
     for day in (dt.date(2026, 2, 1), dt.date(2026, 6, 1), dt.date(2026, 1, 19),
                 dt.date(2026, 6, 19)):                # Feb 1, Jun 1, MLK Day, Juneteenth
         texts = {greeting.pick_greeting(dt.datetime.combine(day, dt.time(h)),
-                                        holidays_on=all_off)[0] for h in range(2)}
+                                        holidays_on=all_off)[0] for h in (0, 2)}
         assert texts == set(greeting.EQUALITY), day
     # MLK Day and Juneteenth are US days
     assert greeting.special_messages(dt.date(2026, 1, 19), "GB") == ()
@@ -104,10 +129,56 @@ def test_equality_days_cant_be_turned_off():
 def test_election_day():
     assert greeting.election_day(2026) == dt.date(2026, 11, 3)
     assert greeting.election_day(2027) == dt.date(2027, 11, 2)
-    g = {greeting.pick(dt.datetime(2026, 11, 3, h), "dad").text for h in range(3)}
+    g = {greeting.pick(dt.datetime(2026, 11, 3, h), "dad").text for h in (0, 2, 4)}
     assert g == {"DON'T FORGET TO VOTE!", "MAKE YOUR VOICE HEARD, DAD!", "I VOTED!"}
-    g = {greeting.pick(dt.datetime(2026, 11, 3, h)).text for h in range(3)}
+    g = {greeting.pick(dt.datetime(2026, 11, 3, h)).text for h in (0, 2, 4)}
     assert "MAKE YOUR VOICE HEARD!" in g
+
+
+def test_election_day_in_odd_years_only_where_the_state_votes():
+    day = greeting.election_day(2027)
+    assert greeting.special_messages(day, "US", "VA") == greeting.VOTE
+    assert greeting.special_messages(day, "US", "NJ") == greeting.VOTE
+    assert greeting.special_messages(day, "US", "KY") == greeting.VOTE    # governor year
+    for state in ("DC", "MD", "CA", ""):         # no statewide vote, or state unknown
+        assert greeting.special_messages(day, "US", state) == (), state
+    assert greeting.special_messages(greeting.election_day(2029), "US", "KY") == ()
+    # even years: everywhere in the US, state known or not
+    for state in ("DC", "MD", ""):
+        assert greeting.special_messages(greeting.election_day(2028), "US", state) == \
+            greeting.VOTE
+    assert greeting.special_messages(greeting.election_day(2028), "GB", "ENG") == ()
+    g = greeting.pick(dt.datetime.combine(day, dt.time(8)), state="VA")
+    assert (g.kind, g.text) == ("special", "MAKE YOUR VOICE HEARD!")
+    g = greeting.header_parts(dt.datetime.combine(day, dt.time(8)), state="DC")[1]
+    assert g not in greeting.VOTE
+
+
+def test_country_and_state_come_from_the_address(monkeypatch):
+    from radar.data import geocode
+    hit = [{"lat": "38.9", "lon": "-77.0", "display_name": "Somewhere, Washington, DC",
+            "address": {"country_code": "us", "state": "District of Columbia",
+                        "ISO3166-2-lvl4": "US-DC"}}]
+    seen = {}
+
+    def get_json(url, params=None, **kw):
+        seen.update(params)
+        return hit
+    monkeypatch.setattr(geocode.http, "get_json", get_json)
+    place = geocode.geocode("somewhere")
+    assert seen["addressdetails"] == 1
+    assert place == (38.9, -77.0, "Somewhere, Washington, DC", "US", "DC")
+    assert geocode.where(place) == {"holiday_country": "US", "holiday_state": "DC"}
+    hit[0]["address"] = {}                       # the map doesn't say: keep the country
+    place = geocode.geocode("somewhere")
+    assert (place.country, place.state) == ("", "")
+    assert geocode.where(place) == {"holiday_state": ""}
+
+
+def test_holiday_state_is_cleaned():
+    assert validate({"holiday_state": " va "}, DEFAULTS) == {"holiday_state": "VA"}
+    assert validate({"holiday_state": "US-VA"}, DEFAULTS) == {"holiday_state": ""}
+    assert validate({"holiday_state": None}, DEFAULTS) == {"holiday_state": ""}
 
 
 def test_long_greeting_has_a_short_form_without_the_name():
@@ -122,24 +193,102 @@ def test_after_an_update():
     assert greeting.pick(at + dt.timedelta(minutes=61), updated_at=at,
                          surprises=False).kind == "time"
     # a birthday still wins
-    assert greeting.pick(at, birthday="10/14", updated_at=at).kind == "birthday"
+    assert greeting.pick(at, birthday="10/14", updated_at=at, surprises=False).kind == "birthday"
+    # and so does a holiday
+    xmas = dt.datetime(2026, 12, 25, 10, 0)
+    assert greeting.pick(xmas, updated_at=xmas).kind == "holiday"
 
 
-def test_surprises_are_occasional_and_steady():
+def test_unknown_country_keeps_new_years_and_christmas():
+    days = greeting.holiday_dates(2026, "ZZ")
+    assert "new_year" in days[dt.date(2026, 1, 1)]
+    assert "christmas" in days[dt.date(2026, 12, 25)]
+
+
+def _year_of_picks(**kw):
+    """{date: [24 greetings]} for 2027."""
+    return {day: [greeting.pick(dt.datetime.combine(day, dt.time(h)), **kw) for h in range(24)]
+            for day in (dt.date(2027, 1, 1) + dt.timedelta(days=i) for i in range(365))}
+
+
+def _is_busy(day):
+    return bool(greeting.holiday_dates(day.year).get(day) or greeting.special_messages(day))
+
+
+def test_the_days_mix():
     from collections import Counter
-    kinds, travel_out_of_season = Counter(), 0
-    for i in range(365):
-        day = dt.date(2027, 1, 1) + dt.timedelta(days=i)
-        for h in range(24):
-            g = greeting.pick(dt.datetime.combine(day, dt.time(h)))
-            kinds[g.kind] += 1
-            travel_out_of_season += g.kind == "travel" and not greeting.travel_season(day)
-    assert travel_out_of_season == 0
-    assert 0.05 < kinds["fun"] / (365 * 24) < 0.12
-    assert kinds["travel"] > 0
-    # the same hour always gives the same message
+    total, repeats, ordinary = Counter(), 0, 0
+    for day, picks in _year_of_picks().items():
+        c = Counter(p.kind for p in picks)
+        if _is_busy(day):
+            assert c["holiday"] + c["special"] == 12, day
+            assert (c["fun"], c["travel"]) == (greeting.FUN_ON_BUSY_DAYS, 0), day
+            continue
+        ordinary += 1
+        assert c["fun"] == greeting.FUN_A_DAY, day
+        assert c["travel"] == greeting.travel_season(day), day
+        awake = [picks[h].kind for h in greeting.AWAKE]
+        total.update(awake)
+        repeats += sum(a == b for a, b in zip(awake, awake[1:]))
+        assert all(a.text != b.text for a, b in zip(picks, picks[1:])), day
+    share = {k: n / sum(total.values()) for k, n in total.items()}
+    assert 0.28 < share["time"] < 0.38
+    assert 0.33 < share["hello"] < 0.45
+    assert 0.20 < share["fun"] < 0.27
+    assert repeats / ordinary < 1          # under one pair a day
+
+
+def test_same_hour_same_greeting():
     when = dt.datetime(2027, 7, 9, 15, 5)
-    assert greeting.pick(when) == greeting.pick(when.replace(minute=55))
+    first = greeting.pick(when)
+    greeting._day_plan.cache_clear()       # after a restart too
+    assert greeting.pick(when.replace(minute=55)) == first
+
+
+def test_fun_lines_go_round_before_repeating():
+    n = len(greeting.FUN)
+    deal = [greeting.fun_line(i) for i in range(n * 40)]
+    last = {}
+    for i, text in enumerate(deal):
+        assert i - last.get(text, -n) > n // 2 - 1
+        last[text] = i
+    assert all(set(deal[i:i + n]) == set(greeting.FUN) for i in range(0, len(deal), n))
+
+
+def test_birthday_has_a_little_fun():
+    for year in range(2026, 2036):
+        kinds = [greeting.pick(dt.datetime(year, 12, 25, h), birthday="12/25").kind
+                 for h in range(24)]
+        assert (kinds.count("birthday"), kinds.count("fun")) == (22, 2)
+
+
+@pytest.mark.parametrize("hour,line", [
+    (0, "STILL UP?"), (2, "STILL UP?"), (4, "RISE AND SHINE"), (6, "RISE AND SHINE"),
+    (7, "TRAY TABLES UP"), (11, "TRAY TABLES UP"), (12, "LUNCH IS NOW BEING SERVED"),
+    (14, "TIME FOR A SNACK CART"), (17, "WELCOME HOME"), (21, "CABIN LIGHTS ARE DIMMED"),
+    (23, "STILL UP?")])
+def test_time_lines_fit_the_hour(hour, line):
+    seen = {greeting.pick(dt.datetime(2027, 4, 1, hour) + dt.timedelta(days=i)).text
+            for i in range(365)}
+    assert line in seen
+    assert greeting.time_of_day_greeting(hour) in seen      # the plain one still shows
+
+
+def test_one_time_greeting_per_block():
+    covered = sorted((start + i) % 24 for start, hours, _ in greeting.TIME_LINES
+                     for i in range(hours))
+    assert covered == list(range(24))
+    year, plain = _year_of_picks(name="dad"), 0
+    days = list(year)
+    for day, after in zip(days, days[1:]):
+        both = year[day] + year[after]
+        for start, hours, lines in greeting.TIME_LINES:
+            got = [p for p in both[start:start + hours] if p.kind == "time"]
+            assert len(got) == 1, (day, start)
+            plain += got[0].short.startswith(("GOOD ", "UP LATE"))
+    assert 0.45 < plain / (364 * len(greeting.TIME_LINES)) < 0.55
+    assert not any("{" in p.text + p.short or "DAD" in p.short
+                   for picks in year.values() for p in picks)
 
 
 def test_travel_season():
@@ -331,7 +480,8 @@ def test_parse_open_meteo():
         "current_units": {"visibility": "ft"},
         "current": {"time": "2026-12-05T07:15", "temperature_2m": 41.2, "weather_code": 61,
                     "relative_humidity_2m": 88, "pressure_msl": 1016.6, "wind_speed_10m": 12,
-                    "wind_direction_10m": 310, "wind_gusts_10m": 18, "visibility": 31680},
+                    "wind_direction_10m": 310, "wind_gusts_10m": 18, "visibility": 31680,
+                    "is_day": 1},
         "hourly": {"time": hours, "temperature_2m": list(range(n)),
                    "precipitation_probability": [10] * n, "precipitation": [0.08] * n,
                    "pressure_msl": [1018.0] * n},
@@ -340,6 +490,7 @@ def test_parse_open_meteo():
     c = WX.parse_conditions(data, "imperial")
     assert (c.condition, c.hi, c.lo, c.precip_1h, c.pressure_trend) == ("LT RAIN", 47, 36, 0.08,
                                                                          -1)
+    assert c.is_day is True
     assert c.visibility_m == pytest.approx(9656, abs=2)
     assert [f[0] for f in c.forecast] == ["08", "12", "16", "20", "00", "04"]
 

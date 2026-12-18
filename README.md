@@ -118,7 +118,11 @@ Giving one as a gift? Set it up at home first (Wi-Fi, address), then turn on set
 
 ### The greeting
 
-Top left: good morning/afternoon/evening w/ the name from the phone page, happy birthday on the birthday (if set), and holidays from a bunch of traditions (turn any off under HOLIDAYS on the phone page). Islamic dates are estimates, so they can be a day off. Keep an eye out for a few surprises.
+Top left: good morning/afternoon/evening w/ the name from the phone page (or a line to match the hour, like `THE EARLY BIRD GETS THE RUNWAY`) once in each part of the day, w/ general hellos and a few fun ones in between, happy birthday on the birthday (if set), and holidays from a bunch of traditions (turn any off under HOLIDAYS on the phone page). Holidays, Election Day and the equality days get every other hour, and the usual mix gets the rest. Islamic dates are estimates, so they can be a day off. The home address sets the country (for public holidays and Mother's and Father's Day) and the state for the Election Day reminder: every US home gets it in even years, and in odd years only states w/ a statewide vote that day (VA, NJ and PA every odd year, KY and MS in their governor years; see `ODD_YEAR_STATES` in `radar/greeting.py`). Keep an eye out for a few surprises.
+
+When a plane passes within 5 NM, the greeting may be about it for 30 seconds (`UAL622 SAYS HELLO!`, `INBOUND: DEN → BOS`). A plane taking off from an airport on the radar can do it too (`DUPAGE TRAFFIC SAYS HELLO!`). Then there's a 10 minute break, so a busy sky doesn't take over, and the same plane or airport isn't greeted twice in an hour. It happens on birthdays and holidays too, but not over an Election Day or equality message, for the hour after an update, or during an emergency. The distance and times are at the top of `radar/flyover.py`.
+
+Those only show on the flight screen. The weather screen has its own, for sun, clouds, rain, snow, storms and heat (`DON'T FORGET AN UMBRELLA!`), with the same 30 seconds and 10 minute break. What counts as hot or likely rain is at the top of `radar/skywords.py`.
 
 ## LCARS
 

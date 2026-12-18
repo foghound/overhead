@@ -38,6 +38,7 @@ class Airport:
 class Route:
     origin: Airport = None
     dest: Airport = None
+    airline: str = ""      # "United Airlines"
 
 
 ABBREV = [("INTERNATIONAL", "INTL"), ("NATIONAL", "NATL"), ("REGIONAL", "RGNL"),
@@ -80,7 +81,7 @@ def lookup_adsbdb(callsign):
     o, d = _airport(fr.get("origin")), _airport(fr.get("destination"))
     if not o or not d:
         return None
-    return Route(o, d)
+    return Route(o, d, (fr.get("airline") or {}).get("name") or "")
 
 
 class RouteCache:
@@ -110,7 +111,8 @@ class RouteCache:
             now = time.time()
             for cs, (exp, r) in raw.items():
                 if exp > now:
-                    route = Route(Airport(**r["origin"]), Airport(**r["dest"])) if r else None
+                    route = Route(Airport(**r["origin"]), Airport(**r["dest"]),
+                                  r.get("airline") or "") if r else None
                     self._mem[cs] = (exp, route)
         except (OSError, ValueError, KeyError, TypeError):
             pass

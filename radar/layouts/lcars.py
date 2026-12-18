@@ -295,9 +295,10 @@ class Lcars(Console):
     def _header(self, frame, v):
         th = v.theme
         x0, x1 = SB_R + 20, X1
+        # Antonio has no arrow
+        full, short = (t.upper().replace("→", ">") for t in (v.header, v.header_short or v.header))
         (text,), size = fit_header(
-            lambda t, sz: self.t(t, sz, th.active).width, v.header.upper(),
-            (v.header_short or v.header).upper(), x1 - x0, TITLE_SIZE, 36, 30,
+            lambda t, sz: self.t(t, sz, th.active).width, full, short, x1 - x0, TITLE_SIZE, 36, 30,
             cache=self._fit_cache)
         self.t(text, size, th.active).blit(frame, x1, 70, "right")
         text, role = self._crew_line(v)

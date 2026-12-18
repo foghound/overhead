@@ -221,7 +221,9 @@ class SetupPage:
         if v.clock is not None:
             full, _ = header_parts(v.clock, ui.final_name(), s.get("birthday", ""),
                                    s.get("holiday_country", "US"), clock_ok=v.clock_ok,
-                                   holidays_on=s.get("holidays"))
+                                   holidays_on=s.get("holidays"),
+                                   state=s.get("holiday_state", ""),
+                                   surprises=False)   # one with the name in it
             self.f.text("GREETING", 15, th.label, "bold", 2).blit(frame, 590, 128)
             self._fit(full, 22, W - 24 - 590, "bold", 2, th.active).blit(frame, 590, 160)
         self._setup_keyboard(frame, th, ui, 180, 50)

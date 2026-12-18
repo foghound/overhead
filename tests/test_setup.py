@@ -240,7 +240,8 @@ def test_normal_start_with_wifi_skips_the_wifi_page(app):
 @pytest.mark.parametrize("style", ["cockpit", "console", "lcars"])
 def test_setup_walkthrough(app, style, monkeypatch):
     from radar.data import geocode
-    monkeypatch.setattr(geocode, "geocode", lambda q: (38.898, -77.037, "Washington, DC"))
+    monkeypatch.setattr(geocode, "geocode",
+                        lambda q: geocode.Place(38.898, -77.037, "Washington, DC", "US", "DC"))
     app.store.update({"style": style})
     app._want_layout = True
     app.screen, app.fade = "setup", 1.0
@@ -259,6 +260,7 @@ def test_setup_walkthrough(app, style, monkeypatch):
     _wait_lookup(app)
     s = app.settings()
     assert (s["lat"], s["lon"], s["address"]) == (38.898, -77.037, "1600 PENN")
+    assert (s["holiday_country"], s["holiday_state"]) == ("US", "DC")
     assert app.setup_ui.name == "look"
     # 3/4 look: CONSOLE, then its second palette
     view = _frame(app)
