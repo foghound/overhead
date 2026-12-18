@@ -44,6 +44,23 @@ def test_independence_day_elsewhere_is_not_the_4th():
                                   surprises=False)[1] == "time"
 
 
+def test_mothers_and_fathers_day_follow_the_country():
+    assert greeting.mothers_day(2026) == dt.date(2026, 5, 10)
+    assert greeting.fathers_day(2026) == dt.date(2026, 6, 21)
+    assert greeting.mothers_day(2026, "GB") == dt.date(2026, 3, 15)     # Mothering Sunday
+    assert greeting.mothers_day(2026, "FR") == dt.date(2026, 5, 31)
+    assert greeting.mothers_day(2023, "FR") == dt.date(2023, 6, 4)      # Pentecost moved it
+    assert greeting.mothers_day(2026, "MX") == dt.date(2026, 5, 10)
+    assert greeting.fathers_day(2026, "AU") == dt.date(2026, 9, 6)
+    assert greeting.fathers_day(2026, "DE") == dt.date(2026, 5, 14)     # Ascension Day
+    assert greeting.fathers_day(2026, "IT") == dt.date(2026, 3, 19)
+    # not listed: the US days
+    assert greeting.mothers_day(2026, "ZZ") == dt.date(2026, 5, 10)
+    days = greeting.holiday_dates(2026, "GB")
+    assert "mothers_day" in days[dt.date(2026, 3, 15)]
+    assert "mothers_day" not in days.get(dt.date(2026, 5, 10), [])
+
+
 def test_holidays_can_be_turned_off():
     when = dt.datetime(2026, 6, 21, 10)            # Father's Day
     assert greeting.pick_greeting(when, surprises=False)[0] == "HAPPY FATHER'S DAY"

@@ -118,7 +118,7 @@ Giving one as a gift? Set it up at home first (Wi-Fi, address), then turn on set
 
 ### The greeting
 
-Top left: good morning/afternoon/evening w/ the name from the phone page, happy birthday on the birthday (if set), and holidays from a bunch of traditions (turn any off under HOLIDAYS on the phone page). Islamic dates are estimates, so they can be a day off. The home address sets the country for public holidays and the state for the Election Day reminder: every US home gets it in even years, and in odd years only states w/ a statewide vote that day (VA, NJ and PA every odd year, KY and MS in their governor years; see `ODD_YEAR_STATES` in `radar/greeting.py`). Keep an eye out for a few surprises.
+Top left: good morning/afternoon/evening w/ the name from the phone page, happy birthday on the birthday (if set), and holidays from a bunch of traditions (turn any off under HOLIDAYS on the phone page). Islamic dates are estimates, so they can be a day off. The home address sets the country (for public holidays and Mother's and Father's Day) and the state for the Election Day reminder: every US home gets it in even years, and in odd years only states w/ a statewide vote that day (VA, NJ and PA every odd year, KY and MS in their governor years; see `ODD_YEAR_STATES` in `radar/greeting.py`). Keep an eye out for a few surprises.
 
 ## LCARS
 

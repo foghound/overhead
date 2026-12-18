@@ -148,6 +148,99 @@ def _nth_weekday(year, month, weekday, n):
     return d + dt.timedelta(weeks=n - 1)
 
 
+def _last_weekday(year, month, weekday):
+    nxt = dt.date(year + month // 12, month % 12 + 1, 1)
+    d = nxt - dt.timedelta(days=1)
+    return d - dt.timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def _western_easter(year):
+    """Easter Sunday (Gregorian), so these don't need the dateutil package."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    return dt.date(year, month, (h + l - 7 * m + 114) % 31 + 1)
+
+
+# Mother's and Father's Day by country. A rule is ("sun", month, n): the nth
+# Sunday (-1: the last); ("date", month, day); or ("easter", days after Easter).
+# A country not listed gets the US days.
+_SUN = 6
+MOTHERS_DAY = {
+    "US": ("sun", 5, 2),
+    **{cc: ("easter", -21) for cc in ("GB", "IE")},     # Mothering Sunday
+    **{cc: ("sun", 5, 1) for cc in ("ES", "PT", "HU", "LT", "RO")},
+    **{cc: ("sun", 5, -1) for cc in ("SE", "DO")},
+    "FR": "fr",                                          # last Sunday of May, or June after Pentecost
+    "NO": ("sun", 2, 2),
+    "RU": ("sun", 11, -1),
+    "AR": ("sun", 10, 3),
+    **{cc: ("date", 5, 10) for cc in ("MX", "GT", "SV")},
+    "PL": ("date", 5, 26),
+    "TH": ("date", 8, 12),
+    "KR": ("date", 5, 8),                                # Parents' Day
+    "ID": ("date", 12, 22),
+    "CR": ("date", 8, 15),
+    "PA": ("date", 12, 8),
+    **{cc: ("date", 3, 21) for cc in ("EG", "JO", "LB", "SY", "IQ", "AE", "SA", "QA",
+                                      "KW", "BH", "OM", "PS", "SD", "YE")},
+}
+FATHERS_DAY = {
+    "US": ("sun", 6, 3),
+    **{cc: ("sun", 9, 1) for cc in ("AU", "NZ", "PG", "FJ")},
+    **{cc: ("sun", 11, 2) for cc in ("NO", "SE", "FI", "EE", "IS")},
+    **{cc: ("date", 3, 19) for cc in ("IT", "ES", "PT", "HR", "BO", "HN")},
+    **{cc: ("sun", 6, 2) for cc in ("AT", "BE", "PY")},
+    "DE": ("easter", 39),                                # Ascension Day
+    "CH": ("sun", 6, 1),
+    "LT": ("sun", 6, 1),
+    "DK": ("date", 6, 5),
+    "BR": ("sun", 8, 2),
+    "RU": ("sun", 10, 3),
+    "UA": ("sun", 9, 3),
+    "LV": ("sun", 9, 2),
+    "RO": ("sun", 5, 2),
+    "UY": ("sun", 7, 2),
+    "DO": ("sun", 7, -1),
+    "PL": ("date", 6, 23),
+    "NI": ("date", 6, 23),
+    **{cc: ("date", 6, 17) for cc in ("SV", "GT")},
+    "TW": ("date", 8, 8),
+    "TH": ("date", 12, 5),
+    "KR": ("date", 5, 8),                                # Parents' Day
+    "ID": ("date", 11, 12),
+    **{cc: ("date", 6, 21) for cc in ("EG", "JO", "LB", "SY", "AE")},
+}
+
+
+def _family_day(rules, year, country):
+    rule = rules.get((country or "US").upper(), rules["US"])
+    if rule == "fr":
+        d = _last_weekday(year, 5, _SUN)
+        return d + dt.timedelta(weeks=1) if d == _western_easter(year) + dt.timedelta(days=49) \
+            else d
+    kind, a, b = (rule + (None,))[:3]
+    if kind == "easter":
+        return _western_easter(year) + dt.timedelta(days=a)
+    if kind == "date":
+        return dt.date(year, a, b)
+    return _last_weekday(year, a, _SUN) if b == -1 else _nth_weekday(year, a, _SUN, b)
+
+
+def mothers_day(year, country="US"):
+    return _family_day(MOTHERS_DAY, year, country)
+
+
+def fathers_day(year, country="US"):
+    return _family_day(FATHERS_DAY, year, country)
+
+
 def thanksgiving(year):
     return _nth_weekday(year, 11, 3, 4)          # fourth Thursday of November
 
@@ -229,8 +322,8 @@ def _year(year, country="US"):
 
     add(dt.date(year, 2, 14), "valentines")
     add(dt.date(year, 3, 17), "st_patricks")
-    add(_nth_weekday(year, 5, 6, 2), "mothers_day")      # second Sunday of May
-    add(_nth_weekday(year, 6, 6, 3), "fathers_day")      # third Sunday of June
+    add(mothers_day(year, country), "mothers_day")       # US: second Sunday of May
+    add(fathers_day(year, country), "fathers_day")       # US: third Sunday of June
     add(dt.date(year, 10, 31), "halloween")
     add(dt.date(year, 12, 24), "christmas_eve")
     add(dt.date(year, 12, 26), "kwanzaa")
