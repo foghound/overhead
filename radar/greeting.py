@@ -276,7 +276,25 @@ def holiday_day(day, hid, country="US"):
     return _year(day.year, country or "US")[1].get((day, hid), 1)
 
 
-def special_messages(day, country="US"):
+# States that vote statewide on Election Day in odd years too. Every other
+# state (and DC) only does in even years; local-only races aren't counted.
+#   VA, NJ: governor or legislature every odd year
+#   PA: statewide judges every odd year
+#   KY, MS: governor in the year before a presidential one (2027, 2031...)
+ODD_YEAR_STATES = {"VA", "NJ", "PA"}
+GOVERNOR_YEAR_STATES = {"KY", "MS"}
+
+
+def votes_on(year, state=""):
+    """Is there a statewide general election on Election Day this year? With
+    no state known (an address saved before states were), even years only."""
+    if year % 2 == 0:
+        return True
+    state = (state or "").upper()
+    return state in ODD_YEAR_STATES or (state in GOVERNOR_YEAR_STATES and year % 4 == 3)
+
+
+def special_messages(day, country="US", state=""):
     """The day's own messages (not switchable): equality days and Election Day."""
     us = (country or "US") == "US"
     y = day.year
@@ -284,7 +302,7 @@ def special_messages(day, country="US"):
         return EQUALITY
     if us and day in (_nth_weekday(y, 1, 0, 3), dt.date(y, 6, 19)):   # MLK Day, Juneteenth
         return EQUALITY
-    if us and day == election_day(y):
+    if us and day == election_day(y) and votes_on(y, state):
         return VOTE
     return ()
 
@@ -323,9 +341,10 @@ def _message(text, name):
 
 
 def pick(now, name="", birthday="", country="US", holidays_on=None, updated_at=None,
-         surprises=True):
+         surprises=True, state=""):
     """The greeting for this hour. holidays_on: {id: False} turns holidays off.
     updated_at: when this version was first started after an update.
+    state: the home address's state ("VA"), for Election Day in odd years.
     surprises: False leaves out the travel and fun messages (for tests)."""
     name = (name or "").strip().upper()
     day, hour = now.date(), now.hour
@@ -336,7 +355,7 @@ def pick(now, name="", birthday="", country="US", holidays_on=None, updated_at=N
               if on.get(hid, True)]
     if any(hid in SHARES_THE_DAY for _, hid in todays):
         todays.append(("usual", None))
-    todays += [("special", m) for m in special_messages(day, country)]
+    todays += [("special", m) for m in special_messages(day, country, state)]
     if todays:
         kind, what = todays[hour % len(todays)]   # several: take turns, hour by hour
         if kind == "holiday" and what in LONG:

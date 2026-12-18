@@ -190,14 +190,15 @@ class SettingsServer:
             addr = str(addr).strip()
             if addr and addr != self.store.get("address"):
                 try:
-                    lat, lon, label = geocode.geocode(addr)
+                    place = geocode.geocode(addr)
                 except LookupError:
                     return [], {"address": "address not found"}
                 except Exception as e:
                     return [], {"address": f"lookup failed ({e.__class__.__name__}); try again"}
-                patch.update(lat=lat, lon=lon, location_label=label)
+                patch.update(lat=place.lat, lon=place.lon, location_label=place.label,
+                             **geocode.where(place))
             elif not addr:
-                patch.update(lat=None, lon=None, location_label="")
+                patch.update(lat=None, lon=None, location_label="", holiday_state="")
         try:
             changed = self.store.update(patch)
         except ValidationError as e:

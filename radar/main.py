@@ -183,11 +183,13 @@ class App:
             if ago < greeting.UPDATED_FOR.total_seconds():
                 updated_at = wall - dt.timedelta(seconds=ago)
         key = (wall.date(), wall.hour, s["name"], s["birthday"], s["holiday_country"],
-               tuple(sorted((s.get("holidays") or {}).items())), updated_at is not None, synced)
+               s.get("holiday_state", ""), tuple(sorted((s.get("holidays") or {}).items())),
+               updated_at is not None, synced)
         if key != self._header_key:
             self._header, self._header_short = greeting.header_parts(
                 wall, s["name"], s["birthday"], s["holiday_country"], clock_ok=synced,
-                holidays_on=s.get("holidays"), updated_at=updated_at)
+                holidays_on=s.get("holidays"), updated_at=updated_at,
+                state=s.get("holiday_state", ""))
             self._header_key = key
         return self._header
 
@@ -783,8 +785,7 @@ class App:
         def work():
             from .data import geocode
             try:
-                lat, lon, label = geocode.geocode(query)
-                self._found = ("found", query, label, lat, lon)
+                self._found = ("found", query, geocode.geocode(query))
             except LookupError:
                 self._found = ("missing", query)
             except Exception as e:
@@ -804,12 +805,14 @@ class App:
             else:
                 ui.find = ""               # typed since: that answer is for an old address
             return
-        _, query, label, lat, lon = res
-        if not ui.found_it(query, label, lat, lon):
+        from .data import geocode
+        _, query, place = res
+        if not ui.found_it(query, place.label, place.lat, place.lon):
             return
         try:
             self.on_settings_changed(self.store.update(
-                {"address": query, "lat": lat, "lon": lon, "location_label": label}))
+                {"address": query, "lat": place.lat, "lon": place.lon,
+                 "location_label": place.label, **geocode.where(place)}))
         except Exception:      # a full SD card: carry on, the phone page can set it later
             log.warning("couldn't save the address")
         if ui.next_when_found and self.screen == "setup" and ui.name == "address":

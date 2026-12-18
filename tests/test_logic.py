@@ -110,6 +110,52 @@ def test_election_day():
     assert "MAKE YOUR VOICE HEARD!" in g
 
 
+def test_election_day_in_odd_years_only_where_the_state_votes():
+    day = greeting.election_day(2027)
+    assert greeting.special_messages(day, "US", "VA") == greeting.VOTE
+    assert greeting.special_messages(day, "US", "NJ") == greeting.VOTE
+    assert greeting.special_messages(day, "US", "KY") == greeting.VOTE    # governor year
+    for state in ("DC", "MD", "CA", ""):         # no statewide vote, or state unknown
+        assert greeting.special_messages(day, "US", state) == (), state
+    assert greeting.special_messages(greeting.election_day(2029), "US", "KY") == ()
+    # even years: everywhere in the US, state known or not
+    for state in ("DC", "MD", ""):
+        assert greeting.special_messages(greeting.election_day(2028), "US", state) == \
+            greeting.VOTE
+    assert greeting.special_messages(greeting.election_day(2028), "GB", "ENG") == ()
+    g = greeting.pick(dt.datetime.combine(day, dt.time(9)), state="VA")
+    assert (g.kind, g.text) == ("special", "DON'T FORGET TO VOTE!")
+    g = greeting.header_parts(dt.datetime.combine(day, dt.time(9)), state="DC")[1]
+    assert g not in greeting.VOTE
+
+
+def test_country_and_state_come_from_the_address(monkeypatch):
+    from radar.data import geocode
+    hit = [{"lat": "38.9", "lon": "-77.0", "display_name": "Somewhere, Washington, DC",
+            "address": {"country_code": "us", "state": "District of Columbia",
+                        "ISO3166-2-lvl4": "US-DC"}}]
+    seen = {}
+
+    def get_json(url, params=None, **kw):
+        seen.update(params)
+        return hit
+    monkeypatch.setattr(geocode.http, "get_json", get_json)
+    place = geocode.geocode("somewhere")
+    assert seen["addressdetails"] == 1
+    assert place == (38.9, -77.0, "Somewhere, Washington, DC", "US", "DC")
+    assert geocode.where(place) == {"holiday_country": "US", "holiday_state": "DC"}
+    hit[0]["address"] = {}                       # the map doesn't say: keep the country
+    place = geocode.geocode("somewhere")
+    assert (place.country, place.state) == ("", "")
+    assert geocode.where(place) == {"holiday_state": ""}
+
+
+def test_holiday_state_is_cleaned():
+    assert validate({"holiday_state": " va "}, DEFAULTS) == {"holiday_state": "VA"}
+    assert validate({"holiday_state": "US-VA"}, DEFAULTS) == {"holiday_state": ""}
+    assert validate({"holiday_state": None}, DEFAULTS) == {"holiday_state": ""}
+
+
 def test_long_greeting_has_a_short_form_without_the_name():
     g = greeting.pick(dt.datetime(2026, 11, 11, 10), "dad")
     assert (g.text, g.short) == ("HONORING VETERANS TODAY, DAD", "HONORING VETERANS TODAY")

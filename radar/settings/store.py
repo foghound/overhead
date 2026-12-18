@@ -27,7 +27,8 @@ DEFAULTS = {
     "name": "",               # shown after the greeting: "GOOD MORNING, <NAME>"
     "birthday": "",
     "greeting": True,
-    "holiday_country": "US",
+    "holiday_country": "US",  # set from the home address when it's found
+    "holiday_state": "",      # likewise: "VA", "DC"... (Election Day greeting)
     "holidays": {},           # {holiday id: False} turns one off; missing means on
     "address": "",
     "lat": None,
@@ -129,6 +130,9 @@ def validate(patch, current):
                 out[key] = _bool(val)
             elif key == "holiday_country":
                 out[key] = str(val).strip().upper()[:2] or "US"
+            elif key == "holiday_state":
+                val = str(val or "").strip().upper()
+                out[key] = val if val.isalnum() and len(val) <= 3 else ""
             elif key == "address":
                 out[key] = str(val).strip()[:200]
             elif key in ("lat", "lon"):
