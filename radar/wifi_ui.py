@@ -34,7 +34,7 @@ SPECIAL = {"SHIFT", "BKSP", "#+=", "ABC", "SPACE"}
 @dataclass
 class WifiUI:
     mode: str = "list"
-    reason: str = "manual"      # manual (from MENU) | lost (opened automatically)
+    reason: str = "manual"      # manual (from MENU) | lost (opened automatically) | setup (before the welcome)
     page: int = 0
     ssid: str = ""
     hidden: bool = False        # joining a network that doesn't broadcast its name

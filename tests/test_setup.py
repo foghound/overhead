@@ -169,6 +169,38 @@ def test_first_start_opens_setup(app):
     assert app.screen == "setup" and app.setup_ui.name == "name"
 
 
+def test_no_wifi_asks_for_wifi_before_setup(app):
+    import datetime
+    app.wifi.backend.connected = ""
+    app.wifi._poll()
+    s = app.settings()
+    now = time.monotonic()
+    app.boot_start = now - 6
+    b = app.boot_view(s, now, datetime.datetime(2026, 12, 25, 9))
+    assert not app.boot_ready(b, s)              # waits a bit for the Wi-Fi first
+    app.fade_dir, app.fade = -1, 0.0
+    app.step_fade(0.1)
+    assert app.screen == "wifi" and app.wifi_ui.reason == "setup"
+    from radar.layouts.wifi_page import wifi_softkeys
+    assert ("RADAR", "SKIP") in wifi_softkeys(app.wifi_ui)
+    _frame(app)
+    app.wifi.backend.connected = "HOME-NET"      # it joins: on to the welcome
+    app.wifi._poll()
+    app.check_wifi(now)
+    app.check_wifi(now + 3)
+    assert app.screen == "setup"
+
+
+def test_no_wifi_skip_goes_to_setup(app):
+    app.wifi.backend.connected = ""
+    app.wifi._poll()
+    app.fade_dir, app.fade = -1, 0.0
+    app.step_fade(0.1)
+    assert app.screen == "wifi"
+    app.wifi_key("RADAR")
+    assert app.screen == "setup"
+
+
 @pytest.mark.parametrize("style", ["cockpit", "console", "lcars"])
 def test_setup_walkthrough(app, style, monkeypatch):
     from radar.data import geocode

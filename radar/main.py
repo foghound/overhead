@@ -452,6 +452,8 @@ class App:
                 or not self.boot_wait_for_data)
         if self._boot_greeting is None:
             return b.t > BOOT_MAX_S  # still waiting for the clock
+        if self.after_boot == "setup" and self.needs_wifi() and b.t <= BOOT_MAX_S:
+            return False             # give the Wi-Fi a moment before asking for it
         typed = b.type_start + len(b.greeting) * b.char_time + 1.5 if b.greeting else 1.5
         return (b.t >= max(BOOT_MIN_S if b.greeting else 1.5, typed) and data) or b.t > BOOT_MAX_S
 
@@ -957,6 +959,10 @@ class App:
             self.power_msg = "COULD NOT SHUT DOWN (SEE INSTALL.SH)"
 
     # ---------------------------------------------------------------- wi-fi (lost)
+    def needs_wifi(self):
+        st = self.wifi.state
+        return st.supported and not st.connected
+
     def check_wifi(self, now):
         st = self.wifi.state
         if not st.supported or self.screen in ("boot", "power", "shutdown", "setup", "startover"):
@@ -966,9 +972,9 @@ class App:
         if lost and self.screen != "wifi" and self.wifi_dismissed_for != st.disconnected_since:
             log.info("Wi-Fi lost; showing Wi-Fi setup")
             self.open_wifi("lost")
-        elif (self.screen == "wifi" and self.wifi_ui.reason == "lost" and st.connected
+        elif (self.screen == "wifi" and self.wifi_ui.reason in ("lost", "setup") and st.connected
               and self.wifi_ui.mode == "list" and not st.busy):
-            # back online: show "CONNECTED" for a moment, then return to the radar
+            # back online: show "CONNECTED" for a moment, then go back (or on to the welcome)
             if self.wifi_ok_since is None:
                 self.wifi_ok_since = now
             elif now - self.wifi_ok_since > 2.5:
@@ -1109,6 +1115,9 @@ class App:
         if self.screen == "boot" and self.fade_dir < 0 and self.fade <= 0.0:
             self.screen = self.after_boot
             self.fade_dir = 1
+            if self.screen == "setup" and self.needs_wifi():
+                self.open_wifi("setup")    # get online first, then the welcome
+                self.wifi_prev = "setup"
 
     def compose(self, level, s):
         import pygame

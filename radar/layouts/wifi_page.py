@@ -22,7 +22,7 @@ KB_X0, KB_X1 = 16, W - 16
 def wifi_softkeys(ui):
     if ui.mode == "list":
         return [("RESCAN", "RESCAN"), ("OTHER", "OTHER"), ("PG_UP", "PAGE ▲"),
-                ("PG_DN", "PAGE ▼"), ("RADAR", "RADAR")]
+                ("PG_DN", "PAGE ▼"), ("RADAR", "SKIP" if ui.reason == "setup" else "RADAR")]
     if ui.field == "ssid":
         return [("CANCEL", "CANCEL"), ("", ""), ("", ""), ("", ""), ("NEXT", "NEXT")]
     return [("CANCEL", "CANCEL"), ("SHOW", "HIDE" if ui.show else "SHOW"), ("", ""), ("", ""),
@@ -48,6 +48,10 @@ class WifiPage:
             # under the time, level with the sub-header
             r = self.f.text("WI-FI LOST", 19, th.warn, "bold", 2).blit(frame, 996, 81, "right")
             self.f.text("RADAR RESUMES WHEN BACK ONLINE ·", 15, th.dim, "regular", 2).blit(
+                frame, r.left - 12, 81, "right")
+        elif ui.reason == "setup" and not st.connected:
+            r = self.f.text("WELCOME ABOARD", 19, th.active, "bold", 2).blit(frame, 996, 81, "right")
+            self.f.text("CONNECT, THEN SETUP STARTS ·", 15, th.dim, "regular", 2).blit(
                 frame, r.left - 12, 81, "right")
         pygame.draw.rect(frame, th.panel_bg, WPANEL)
         pygame.draw.rect(frame, th.panel_border, WPANEL, 2)

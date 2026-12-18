@@ -106,7 +106,7 @@ Palettes: Default Neon, Mono Green, Desert Duo, Enterprise and Icing. Planes are
 
 ### Welcome setup
 
-On first start (or after a reset) the radar walks through four steps: type a name for the greeting, type the home address (FIND looks it up, or SKIP and set it on the phone later), pick a look (style + palette, w/ a little preview), then a 4-page HOW TO USE OVERHEAD guide. NEXT saves each step; START RADAR finishes it and greets you by name.
+On first start (or after a reset) the radar asks for Wi-Fi first if it isn't online (SKIP goes on without it), then walks through four steps: type a name for the greeting, type the home address (FIND looks it up, or SKIP and set it on the phone later), pick a look (style + palette, w/ a little preview), then a 4-page HOW TO USE OVERHEAD guide. NEXT saves each step; START RADAR finishes it and greets you by name.
 
 MENU → START OVER has two options:
 
