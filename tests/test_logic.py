@@ -123,6 +123,15 @@ def test_after_an_update():
                          surprises=False).kind == "time"
     # a birthday still wins
     assert greeting.pick(at, birthday="10/14", updated_at=at).kind == "birthday"
+    # and so does a holiday
+    xmas = dt.datetime(2026, 12, 25, 9, 0)
+    assert greeting.pick(xmas, updated_at=xmas).kind == "holiday"
+
+
+def test_unknown_country_keeps_new_years_and_christmas():
+    days = greeting.holiday_dates(2026, "ZZ")
+    assert "new_year" in days[dt.date(2026, 1, 1)]
+    assert "christmas" in days[dt.date(2026, 12, 25)]
 
 
 def test_surprises_are_occasional_and_steady():

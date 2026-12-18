@@ -1,4 +1,4 @@
-"""Picks the greeting: birthday, an update, the day's holidays and messages,
+"""Picks the greeting: birthday, the day's holidays and messages, an update,
 now-and-then extras, then the time of day.
 
 Holidays can each be turned off on the phone page (setting "holidays":
@@ -13,6 +13,7 @@ takes turns through them.
 import datetime as dt
 import functools
 import hashlib
+import logging
 import re
 import warnings
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     _easter = None
 
+log = logging.getLogger(__name__)
 
 # (id, name on the phone page, greeting), in calendar order. The greeting
 # gets ", NAME" after it.
@@ -235,20 +237,24 @@ def _year(year, country="US"):
     add(dt.date(year, 12, 31), "new_years_eve")
     if _easter is not None:
         add(_easter(year), "easter")
-    if _holidays is None:
+    public = False
+    if _holidays is not None:
+        try:
+            for d, names in _calendar(country or "US", year).items():
+                for n in str(names).split(";"):
+                    n = n.strip()
+                    if n in PUBLIC_NAMES:
+                        add(d, PUBLIC_NAMES[n])
+                    elif n == "Independence Day" and (country or "US") == "US":
+                        add(d, "independence")
+            public = True
+        except Exception as e:      # e.g. a country code it doesn't know
+            log.warning("no public holidays for %r in %d: %s", country, year, e)
+    if not public:                  # keep at least the fixed-date ones
         add(dt.date(year, 1, 1), "new_year")
         add(dt.date(year, 12, 25), "christmas")
+    if _holidays is None:
         return out, nums
-    try:
-        for d, names in _calendar(country or "US", year).items():
-            for n in str(names).split(";"):
-                n = n.strip()
-                if n in PUBLIC_NAMES:
-                    add(d, PUBLIC_NAMES[n])
-                elif n == "Independence Day" and (country or "US") == "US":
-                    add(d, "independence")
-    except Exception:
-        pass
     for hid in WORLD:
         try:
             runs = _world_runs(hid, year)
@@ -325,8 +331,6 @@ def pick(now, name="", birthday="", country="US", holidays_on=None, updated_at=N
     day, hour = now.date(), now.hour
     if is_birthday(day, birthday):
         return Greeting(_with_name("HAPPY BIRTHDAY", name), "HAPPY BIRTHDAY", "birthday")
-    if updated_at is not None and dt.timedelta(0) <= now - updated_at < UPDATED_FOR:
-        return Greeting(UPDATED, UPDATED, "update")
     on = holidays_on or {}
     todays = [("holiday", hid) for hid in holiday_dates(day.year, country or "US").get(day, [])
               if on.get(hid, True)]
@@ -349,6 +353,9 @@ def pick(now, name="", birthday="", country="US", holidays_on=None, updated_at=N
             full, short = _message(what, name)
             return Greeting(full, short, kind)
         # "usual": on to the everyday greeting below
+    # just updated: says so for an hour, but a holiday or special day comes first
+    if updated_at is not None and dt.timedelta(0) <= now - updated_at < UPDATED_FOR:
+        return Greeting(UPDATED, UPDATED, "update")
     if surprises and travel_season(day) and _roll(day, hour, "travel") % TRAVEL_ODDS == 0:
         return Greeting(TRAVEL, TRAVEL, "travel")
     if surprises and _roll(day, hour, "fun") % FUN_ODDS == 0:
