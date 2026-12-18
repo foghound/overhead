@@ -99,6 +99,8 @@ class App:
         self.pressed = (None, 0.0)
         self.boot_start = time.monotonic()
         self.boot_wait_for_data = True
+        self.boot_wifi_at = None   # seconds into the boot when the Wi-Fi was up
+        self.boot_fails = 0        # feed failures before then (they don't count)
         self.fade = 0.0
         self.fade_dir = 1          # +1 fading in, -1 fading out (boot -> radar)
         self.running = True
@@ -407,6 +409,13 @@ class App:
     def boot_lines(self, s):
         snap = self.feed.snapshot
         lines = []
+        if self.boot_waits_for_wifi():
+            if self.wifi.state.connected:
+                lines.append(("WI-FI .............", "OK", "active"))
+            elif time.monotonic() - self.boot_start > BOOT_MAX_S:
+                lines.append(("WI-FI .............", "NOT CONNECTED", "warn"))
+            else:
+                lines.append(("WI-FI .............", dots(time.monotonic()), "dim"))
         if s.get("lat") is None and not self.demo:
             lines.append(("HOME LOCATION .....", "NOT SET", "warn"))
         if snap.ok_time:
@@ -446,21 +455,41 @@ class App:
                         lines=self.boot_lines(s), t=t,
                         type_start=max(BootView.type_start, chosen_at))
 
+    def boot_waits_for_wifi(self):
+        """A normal start: Wi-Fi first, then the data. Replays and the welcome don't wait."""
+        return self.boot_wait_for_data and self.after_boot != "setup" and self.wifi.state.supported
+
     def boot_ready(self, b, s):
         snap = self.feed.snapshot
-        data = (snap.ok_time > 0 or snap.failures >= 2 or s.get("lat") is None
+        limit = BOOT_MAX_S
+        if self.boot_waits_for_wifi():
+            if not self.wifi.state.connected:
+                return b.t > BOOT_MAX_S      # no Wi-Fi yet; after this, the Wi-Fi page
+            if self.boot_wifi_at is None:
+                # Wi-Fi just came up: load the data now, and give it its own time
+                self.boot_wifi_at = b.t
+                self.boot_fails = snap.failures
+                if b.t > 1.0:
+                    self.feed.poke()
+                    self.weather.poke()
+            limit = max(BOOT_MAX_S, self.boot_wifi_at + BOOT_MAX_S - BOOT_MIN_S)
+            failed = snap.failures >= self.boot_fails + 2
+        else:
+            failed = snap.failures >= 2
+        data = (snap.ok_time > 0 or failed or s.get("lat") is None
                 or not self.boot_wait_for_data)
         if self._boot_greeting is None:
-            return b.t > BOOT_MAX_S  # still waiting for the clock
+            return b.t > limit       # still waiting for the clock
         if self.after_boot == "setup" and self.needs_wifi() and b.t <= BOOT_MAX_S:
             return False             # give the Wi-Fi a moment before asking for it
         typed = b.type_start + len(b.greeting) * b.char_time + 1.5 if b.greeting else 1.5
-        return (b.t >= max(BOOT_MIN_S if b.greeting else 1.5, typed) and data) or b.t > BOOT_MAX_S
+        return (b.t >= max(BOOT_MIN_S if b.greeting else 1.5, typed) and data) or b.t > limit
 
     def start_boot(self, wait_for_data):
         self.screen = "boot"
         self.boot_start = time.monotonic()
         self.boot_wait_for_data = wait_for_data
+        self.boot_wifi_at = None
         self._boot_greeting = None
         self._boot_synced = self.clock.synced
         self.fade, self.fade_dir = 0.0, 1
@@ -972,13 +1001,17 @@ class App:
         if lost and self.screen != "wifi" and self.wifi_dismissed_for != st.disconnected_since:
             log.info("Wi-Fi lost; showing Wi-Fi setup")
             self.open_wifi("lost")
-        elif (self.screen == "wifi" and self.wifi_ui.reason in ("lost", "setup") and st.connected
+        elif (self.screen == "wifi" and self.wifi_ui.reason in ("lost", "setup", "boot") and st.connected
               and self.wifi_ui.mode == "list" and not st.busy):
             # back online: show "CONNECTED" for a moment, then go back (or on to the welcome)
             if self.wifi_ok_since is None:
                 self.wifi_ok_since = now
             elif now - self.wifi_ok_since > 2.5:
-                self.close_wifi()
+                if self.wifi_ui.reason == "boot":
+                    self.wifi_ui.back_to_list()
+                    self.start_boot(wait_for_data=True)   # back to the boot screen to load
+                else:
+                    self.close_wifi()
 
     def menu_action(self, item):
         s = self.settings()
@@ -1118,6 +1151,8 @@ class App:
             if self.screen == "setup" and self.needs_wifi():
                 self.open_wifi("setup")    # get online first, then the welcome
                 self.wifi_prev = "setup"
+            elif self.boot_waits_for_wifi() and not self.wifi.state.connected:
+                self.open_wifi("boot")     # pick a network; then the boot screen again
 
     def compose(self, level, s):
         import pygame

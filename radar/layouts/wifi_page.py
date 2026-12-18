@@ -49,6 +49,10 @@ class WifiPage:
             r = self.f.text("WI-FI LOST", 19, th.warn, "bold", 2).blit(frame, 996, 81, "right")
             self.f.text("RADAR RESUMES WHEN BACK ONLINE ·", 15, th.dim, "regular", 2).blit(
                 frame, r.left - 12, 81, "right")
+        elif ui.reason == "boot" and not st.connected:
+            r = self.f.text("NO WI-FI", 19, th.warn, "bold", 2).blit(frame, 996, 81, "right")
+            self.f.text("RADAR STARTS WHEN CONNECTED ·", 15, th.dim, "regular", 2).blit(
+                frame, r.left - 12, 81, "right")
         elif ui.reason == "setup" and not st.connected:
             r = self.f.text("WELCOME ABOARD", 19, th.active, "bold", 2).blit(frame, 996, 81, "right")
             self.f.text("CONNECT, THEN SETUP STARTS ·", 15, th.dim, "regular", 2).blit(

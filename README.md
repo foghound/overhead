@@ -138,7 +138,7 @@ It stays under Picard's 78xxx until 2063. If this repo is still used in 2063, i'
 - Plug it in to turn it on. MENU → POWER has SLEEP and SHUT DOWN.
 - The Pi has no clock battery, so after a power cut the time shows `--:--` until it gets the time from the internet.
 - Radar and weather swap every 5 min so the screen doesn't burn in. Change it under POWER on the phone page, or LOCK to stop it.
-- If the Wi-Fi drops for 45 s, the Wi-Fi page opens. NetworkManager saves the passwords, not the app.
+- On start it waits up to 14 s for Wi-Fi, then loads the data. No Wi-Fi by then opens the Wi-Fi page, and connecting goes back to the start screen to load. If the Wi-Fi drops later for 45 s, the Wi-Fi page opens. NetworkManager saves the passwords, not the app.
 - MENU → ABOUT has a QR code to my GitHub (change `AUTHOR_URL` in `radar/config.py` if you fork this).
 
 ## Releasing an update

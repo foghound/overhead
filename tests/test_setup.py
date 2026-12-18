@@ -201,6 +201,42 @@ def test_no_wifi_skip_goes_to_setup(app):
     assert app.screen == "setup"
 
 
+def test_normal_start_waits_for_wifi_then_asks(app):
+    import datetime
+    app.store.update({"setup_pending": False})
+    app.after_boot = "flight"
+    app.start_boot(wait_for_data=True)
+    app.wifi.backend.connected = ""
+    app.wifi._poll()
+    s = app.settings()
+    now = time.monotonic()
+    wall = datetime.datetime(2026, 12, 25, 9)
+    app.boot_start = now - 10
+    b = app.boot_view(s, now, wall)
+    assert any(line[0].startswith("WI-FI") for line in b.lines)
+    assert not app.boot_ready(b, s)              # still giving the Wi-Fi time
+    app.boot_start = now - 15
+    b = app.boot_view(s, now, wall)
+    assert app.boot_ready(b, s)                  # gave up: on to the Wi-Fi page
+    app.fade_dir, app.fade = -1, 0.0
+    app.step_fade(0.1)
+    assert app.screen == "wifi" and app.wifi_ui.reason == "boot"
+    _frame(app)
+    app.wifi.backend.connected = "HOME-NET"      # connected: the boot screen again, to load
+    app.wifi._poll()
+    app.check_wifi(now)
+    app.check_wifi(now + 3)
+    assert app.screen == "boot" and app.boot_wait_for_data and app.after_boot == "flight"
+
+
+def test_normal_start_with_wifi_skips_the_wifi_page(app):
+    app.after_boot = "flight"
+    app.start_boot(wait_for_data=True)
+    app.fade_dir, app.fade = -1, 0.0
+    app.step_fade(0.1)
+    assert app.screen == "flight"
+
+
 @pytest.mark.parametrize("style", ["cockpit", "console", "lcars"])
 def test_setup_walkthrough(app, style, monkeypatch):
     from radar.data import geocode
