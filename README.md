@@ -78,6 +78,7 @@ python -m radar --windowed                         # live data (set the address 
 python -m radar --demo --windowed --size 800x480   # preview a smaller screen
 python -m radar --demo --screenshot out.png --state aircraft   # flight|aircraft|weather|conditions|menu|boot|wifi|wifi_entry|setup|setup_address|setup_look|guide1-4|startover|setup_mode|reset
 python -m radar --demo --windowed --setup          # start in the welcome setup, like a first start
+python -m radar --demo --windowed --no-wifi        # start offline, to try the Wi-Fi steps (add --setup for the welcome)
 ```
 
 The phone page is on port 8080 (the MENU QR code has the address + key; a computer gets a box for the code shown under it). Esc quits, F12 saves a screenshot. In `--demo`, W fakes a Wi-Fi drop, and the fake networks' password is `radar1234`. Settings live in `settings.json` (git ignores it; set `OVERHEAD_DATA_DIR` to move it). Check new screens on the real panel, b/c a monitor shows them way bigger.

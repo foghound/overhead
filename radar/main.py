@@ -74,6 +74,8 @@ class App:
             self.routes = RouteCache()
         self.web = SettingsServer(self.store, self.updater, on_change=self.on_settings_changed)
         self.wifi = WifiManager(FakeBackend() if self.demo else None)
+        if self.demo and getattr(args, "no_wifi", False):
+            self.wifi.backend.drop()   # start offline, to try the Wi-Fi steps
         self.wifi_ui = WifiUI()
         self.wifi_prev = "flight"
         self.wifi_dismissed_for = None   # outage the user chose to close the page for
@@ -1348,6 +1350,8 @@ def main(argv=None):
                    help="window/screenshot size, e.g. 800x480 to preview a smaller screen")
     p.add_argument("--setup", action="store_true",
                    help="open the welcome setup after the boot screen, as on a first start")
+    p.add_argument("--no-wifi", action="store_true",
+                   help="with --demo: start with the Wi-Fi down (the password is radar1234)")
     p.add_argument("--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
