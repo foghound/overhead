@@ -20,7 +20,7 @@ More screens, in all three styles, are in [sample-images](sample-images/).
   - [LCARS font](#lcars-font)
   - [Stardate](#stardate)
 - [Technical Notes](#technical-notes)
-- [Releasing an update](#releasing-an-update)
+- [Updating](#updating)
 - [API keys](#api-keys)
 - [Data sources](#data-sources)
 
@@ -146,17 +146,16 @@ It stays under Picard's 78xxx until 2063. If this repo is still used in 2063, i'
 - On start it waits up to 14 s for Wi-Fi, then loads the data. No Wi-Fi by then opens the Wi-Fi page, and connecting goes back to the start screen to load. If the Wi-Fi drops later for 45 s, the Wi-Fi page opens. NetworkManager saves the passwords, not the app.
 - MENU → ABOUT has a QR code to my GitHub (change `AUTHOR_URL` in `radar/config.py` if you fork this).
 
-## Releasing an update
+## Updating
 
-The radar only runs tagged releases.
+On the radar: MENU → CHECK UPDATE → INSTALL (or use the phone page). If a new version crashes 3 times in a row, it goes back to the last one.
+
+Some updates also change the Pi's own settings (like hiding the boot text), which the radar can't do by itself. For those, SSH into the Pi, go to the overhead folder, then:
 
 ```sh
-# bump VERSION (e.g. 1.0.1), commit, then:
-git tag v1.0.1
-git push origin main --tags
+./deploy/install.sh
+sudo reboot
 ```
-
-Then on the radar: MENU → CHECK UPDATE → INSTALL (or use the phone page). If a new version crashes 3 times in a row, it rolls back to the last one and won't offer that tag again, so ship the fix as a new tag. Keep `radar/guard.py` small and standard-library only, since it's what does the rollback.
 
 ## API keys
 
