@@ -53,12 +53,25 @@ sed -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@USER@|$RUN_USER|g" "$APP_DIR/deploy/overh
 sudo systemctl daemon-reload
 sudo systemctl enable overhead.service
 
-echo "== quiet console (no blinking cursor or boot text behind the radar)"
+echo "== quiet boot (straight to the radar: no boot text, cursor or logo)"
+# console=tty3 moves boot messages off the screen you see; quiet, loglevel=3
+# and systemd.show_status=false cut most of the rest. Read them over SSH
+# with: journalctl -b. Undo: copy cmdline.txt.bak back over cmdline.txt.
 CMDLINE=/boot/firmware/cmdline.txt
 [ -f "$CMDLINE" ] || CMDLINE=/boot/cmdline.txt
-if [ -f "$CMDLINE" ] && ! grep -q "vt.global_cursor_default=0" "$CMDLINE"; then
-  sudo cp "$CMDLINE" "$CMDLINE.bak"
-  sudo sed -i '1 s/$/ consoleblank=0 vt.global_cursor_default=0 logo.nologo/' "$CMDLINE"
+if [ -f "$CMDLINE" ]; then
+  OLD_LINE=$(head -n 1 "$CMDLINE")
+  NEW_LINE=$(printf '%s' "$OLD_LINE" | sed 's/console=tty1/console=tty3/')
+  for opt in consoleblank=0 vt.global_cursor_default=0 logo.nologo quiet loglevel=3 systemd.show_status=false; do
+    case " $NEW_LINE " in
+      *" $opt "*) ;;
+      *) NEW_LINE="$NEW_LINE $opt" ;;
+    esac
+  done
+  if [ "$NEW_LINE" != "$OLD_LINE" ]; then
+    sudo cp "$CMDLINE" "$CMDLINE.bak"
+    printf '%s\n' "$NEW_LINE" | sudo tee "$CMDLINE" >/dev/null
+  fi
 fi
 
 echo "== screen"
@@ -71,6 +84,11 @@ CONFIG=/boot/firmware/config.txt
 if [ -f "$CONFIG" ] && ! grep -q "^display_auto_detect=1" "$CONFIG"; then
   sudo cp "$CONFIG" "$CONFIG.bak"
   printf '\n[all]\ndisplay_auto_detect=1\n' | sudo tee -a "$CONFIG" >/dev/null
+fi
+# No rainbow square at power-on.
+if [ -f "$CONFIG" ] && ! grep -q "^disable_splash=1" "$CONFIG"; then
+  sudo cp "$CONFIG" "$CONFIG.bak"
+  printf '\n[all]\ndisable_splash=1\n' | sudo tee -a "$CONFIG" >/dev/null
 fi
 
 echo "== SD card protection"

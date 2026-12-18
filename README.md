@@ -64,7 +64,7 @@ I'm new at futzing with hardware. If you read this and think the setup sucks, le
 
 Logs: `journalctl -u overhead -f`. Restart: `sudo systemctl restart overhead`.
 
-install.sh also lets the app manage Wi-Fi and power off the Pi, hides the login prompt on the screen, and runs `deploy/protect-sd.sh` to go easy on the SD card (logs and `/tmp` live in RAM, so logs reset every reboot). Use a decent A1 card.
+install.sh also lets the app manage Wi-Fi and power off the Pi, hides the login prompt and the boot text on the screen (so it goes straight to the radar; see boot messages over SSH w/ `journalctl -b`), and runs `deploy/protect-sd.sh` to go easy on the SD card (logs and `/tmp` live in RAM, so logs reset every reboot). Use a decent A1 card.
 
 ## Run it on a PC (development)
 
