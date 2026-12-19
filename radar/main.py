@@ -1021,8 +1021,10 @@ class App:
 
     # ---------------------------------------------------------------- wi-fi (lost)
     def needs_wifi(self):
+        """Known to be offline. Before the first check (the Wi-Fi thread hasn't
+        looked yet) that isn't known, so nothing asks for Wi-Fi."""
         st = self.wifi.state
-        return st.supported and not st.connected
+        return st.supported and st.checked and not st.connected
 
     def check_wifi(self, now):
         st = self.wifi.state
@@ -1183,7 +1185,7 @@ class App:
             if self.screen == "setup" and self.needs_wifi():
                 self.open_wifi("setup")    # get online first, then the welcome
                 self.wifi_prev = "setup"
-            elif self.boot_waits_for_wifi() and not self.wifi.state.connected:
+            elif self.boot_waits_for_wifi() and self.needs_wifi():
                 self.open_wifi("boot")     # pick a network; then the boot screen again
 
     def compose(self, level, s):

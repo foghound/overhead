@@ -35,6 +35,7 @@ class Network:
 @dataclass(frozen=True)
 class WifiState:
     supported: bool = False
+    checked: bool = False    # False until the first status check: "not connected" isn't known yet
     connected: bool = False
     ssid: str = ""
     networks: tuple = ()
@@ -253,9 +254,9 @@ class WifiManager(threading.Thread):
             since = None
         elif since is None:
             since = time.monotonic()
-        if (connected, ssid, since) != (self.state.connected, self.state.ssid,
-                                        self.state.disconnected_since):
-            self._set(connected=connected, ssid=ssid, disconnected_since=since)
+        if (True, connected, ssid, since) != (self.state.checked, self.state.connected,
+                                              self.state.ssid, self.state.disconnected_since):
+            self._set(checked=True, connected=connected, ssid=ssid, disconnected_since=since)
 
     def _scan(self):
         self._set(scanning=True)

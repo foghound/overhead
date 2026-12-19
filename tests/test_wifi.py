@@ -104,6 +104,16 @@ def test_hidden_network_and_forget():
     assert m.state.disconnected_since is not None
 
 
+def test_not_connected_is_only_known_after_the_first_check():
+    m = WifiManager(FakeBackend())
+    assert m.state.supported and not m.state.checked and not m.state.connected
+    m._poll()
+    assert m.state.checked and m.state.connected
+    m.backend.drop()
+    m._poll()
+    assert m.state.checked and not m.state.connected
+
+
 def test_thread_runs_jobs():
     m = WifiManager(FakeBackend())
     m.start()
