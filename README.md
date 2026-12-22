@@ -10,6 +10,7 @@ More screens, in all three styles, are in [sample-images](sample-images/).
 
 - [Install on the Pi](#install-on-the-pi)
   - [The setup I used](#the-setup-i-used)
+    - [The case](#the-case)
   - [Installation steps](#installation-steps)
 - [Run it on a PC (development)](#run-it-on-a-pc-development)
 - [Screens](#screens)
@@ -31,7 +32,11 @@ The setup this is built for is a Raspberry Pi 3 A+ with a Hosyond 5 inch, 800 x 
 
 Everything is drawn at 1024 x 600 and shrunk to fit smaller screens, so a 1024 x 600 HDMI touchscreen works too (that's what I started with but the original screen was a lemon).
 
-Case will be 3D printed, I'll add the print file and schematics to this repo when it's done. M2.5 screws will be used to assemble. 
+#### The case
+
+Case is 3D printed + done! It's a wedge that leans the screen back 20°, w/ the Pi tucked behind the screen & honeycomb vents on the sides. Back says AIRPLANE MODE: ON, b/c of course it does. 4 M2.5 x 10 screws go through the bezel into hex standoffs glued in the shell.
+
+Print files (STLs, 3MF, OpenSCAD source) + assembly notes are in [overhead-demo/print](https://github.com/foghound/overhead-demo/tree/main/print). Bambu profiles coming eventually (probz).
 
 I'm new at futzing with hardware. If you read this and think the setup sucks, let me know. Happy to list other configs and improve my own. :-)
 
