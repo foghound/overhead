@@ -16,7 +16,7 @@ import math
 import time
 
 from . import http
-from .aircraft import Aircraft, QuotaExceeded, Source, bearing_deg, haversine_nm
+from .aircraft import DAY_S, DAY_SHARE, Aircraft, QuotaExceeded, Source, bearing_deg, haversine_nm
 
 log = logging.getLogger(__name__)
 
@@ -150,5 +150,6 @@ class OpenSky(Source):
                 wait = 3600
             raise QuotaExceeded(max(30, min(6 * 3600, wait)), "OpenSky")
         r.raise_for_status()
-        self.pace = opensky_delay(r.headers, signed_in)
+        self.floor = DAY_S / (DAY_SHARE * DAILY_CREDITS[signed_in])   # pokes wait this long
+        self.pace = max(opensky_delay(r.headers, signed_in), self.floor)
         return parse_states(r.json(), lat, lon, time.monotonic(), max_dist=radius)

@@ -666,7 +666,11 @@ def test_feed_paces_itself_to_the_adsb_lol_quota():
     assert A.quota_delay({"x-ratelimit-remaining": "40, 400", "x-ratelimit-reset": "60;w=60, 86400"})         == pytest.approx(86400 / 398)
     assert A.quota_delay({}) == 0  # a local receiver sends no quota
     assert A.retry_after({"Retry-After": "120"}) == 120
-    assert A.retry_after({}) == 600
+    assert A.retry_after({}) == 3600
+    # over the daily limit: wait for that window, not an hour
+    assert A.retry_after({"x-ratelimit-remaining": "20, 0", "x-ratelimit-reset": "30, 30000"}) == 30000
+    assert A.day_floor({}) == pytest.approx(86400 / 850)            # a free key: 850 a day
+    assert A.day_floor({"x-ratelimit-limit": "20, 120, 300, 5000"}) == pytest.approx(86400 / 4250)
 
 
 def test_opensky_state_becomes_an_aircraft():
@@ -994,3 +998,62 @@ def test_computer_pairs_with_the_code(tmp_path, monkeypatch):
         assert req("/api/pair", {"code": code})[0] == 403      # a code works once
     finally:
         srv.httpd.shutdown()
+
+
+def _feed_with(*sources):
+    class St:
+        def snapshot(self):
+            return {"lat": 41.978, "lon": -87.904, "range_nm": 30, "refresh_s": 10}
+
+        def get(self, k, d=None):
+            return self.snapshot().get(k, d)
+    return A.AircraftFeed(St(), sources=list(sources)), St().snapshot()
+
+
+class _Src(A.Source):
+    def __init__(self, name, fail=False, limited=False, fallback=False, floor=0.0):
+        super().__init__()
+        self.name, self.fail, self.quota, self.fallback, self.floor = name, fail, limited, fallback, floor
+        self.calls = 0
+
+    def fetch(self, s, lat, lon, radius):
+        import time
+        self.calls += 1
+        if self.quota:
+            raise A.QuotaExceeded(30000)
+        if self.fail:
+            raise RuntimeError("down")
+        return [A.Aircraft(hex=self.name, fix_time=time.monotonic())]
+
+
+def test_backup_feed_only_while_the_others_are_down():
+    lol, sky, fi = _Src("lol"), _Src("sky"), _Src("fi", fallback=True)
+    feed, s = _feed_with(lol, sky, fi)
+    assert fi not in feed._active(s)
+    lol.quota = True
+    sky.fail = True
+    for src in (lol, sky, sky):
+        feed.fetch_source(src, s)
+    assert fi in feed._active(s)
+    feed.fetch_source(fi, s)
+    feed.publish(feed._active(s))
+    assert [a.hex for a in feed.snapshot.aircraft] == ["fi"] and feed.on_backup
+    assert not feed.limited
+
+
+def test_limit_is_waited_out_and_pokes_respect_the_floor():
+    import time
+    lol = _Src("lol", limited=True)
+    feed, s = _feed_with(lol)
+    feed.fetch_source(lol, s)
+    assert lol.limited and lol.due > time.monotonic() + 20000      # the window's reset
+    assert feed.limited and feed.limited_until == lol.due
+    due = lol.due
+    feed.ask_sooner()
+    assert lol.due == due                                          # a poke doesn't break the wait
+    ok = _Src("ok", floor=100)
+    feed2, s2 = _feed_with(ok)
+    feed2.fetch_source(ok, s2)
+    ok.due = ok.last_try + 500
+    feed2.ask_sooner()
+    assert ok.due == pytest.approx(ok.last_try + 100)              # not sooner than its floor

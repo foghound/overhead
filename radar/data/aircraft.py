@@ -1,5 +1,6 @@
 """Live aircraft near home, polled from adsb.lol and OpenSky (opensky.py)
-and merged (or from a local readsb, via adsb_url).
+and merged (or from a local readsb, via adsb_url), with adsb.fi as a backup
+while both are out of requests or down.
 
 Each source runs at the pace its free quota allows; together they update
 the screen more often than either alone. The poller runs in its own thread
@@ -228,16 +229,36 @@ def quota_delay(headers):
     return max((reset / max(1, left - 2) for left, reset in pairs), default=0.0)
 
 
-def retry_after(headers, default=600):
+FREE_DAY = 1000      # a free adsb.lol key: 1,000 requests a day
+DAY_SHARE = 0.85     # use at most this much of a day's requests, so restarts
+                     # and range changes never push the key over its limit
+DAY_S = 86400
+
+
+def day_floor(headers):
+    """Seconds between adsb.lol requests that keep a day's use to DAY_SHARE
+    of the key's daily limit (the largest x-ratelimit-limit; a free key's
+    1,000 when it doesn't say): about 102 s, or 850 requests a day."""
+    day = max(_ints(headers.get("x-ratelimit-limit")) or [FREE_DAY])
+    return DAY_S / (DAY_SHARE * max(1, day))
+
+
+def retry_after(headers, default=3600):
+    """How long to stop asking after a 429: Retry-After, or until the window
+    that ran out resets, up to a day. Asking again early risks the key."""
     try:
-        return max(30, min(3600, int(headers.get("Retry-After"))))
+        return max(30, min(DAY_S, int(headers.get("Retry-After"))))
     except (TypeError, ValueError):
-        return default
+        pass
+    pairs = zip(_ints(headers.get("x-ratelimit-remaining")), _ints(headers.get("x-ratelimit-reset")))
+    out = [reset for left, reset in pairs if left <= 0]
+    return max(30, min(DAY_S, max(out))) if out else default
 
 
 class Source:
     """One aircraft API, polled at its own pace."""
     name = ""
+    fallback = False         # a backup, asked only while the others are down
 
     def __init__(self):
         self.pace = 0.0          # seconds between requests its quota allows
@@ -247,6 +268,8 @@ class Source:
         self.ok_time = 0.0       # monotonic time of the last good fetch
         self.aircraft = ()
         self.due = 0.0           # monotonic time of the next fetch
+        self.last_try = 0.0      # monotonic time of the last request
+        self.floor = 0.0         # never ask more often than this, even when poked
 
     def enabled(self, s):
         return True
@@ -262,11 +285,41 @@ class AdsbLol(Source):
         url = s["adsb_url"].format(lat=f"{lat:.4f}", lon=f"{lon:.4f}", radius=radius)
         r = http.session().get(url, headers=key_headers(url, s.get("adsb_key")),
                                timeout=http.TIMEOUT)
+        host = urllib.parse.urlsplit(url).hostname or ""
+        hosted = host == "adsb.lol" or host.endswith(".adsb.lol")
+        if hosted:
+            self.floor = max(self.floor, day_floor(r.headers))
         if r.status_code == 429:
             raise QuotaExceeded(retry_after(r.headers))
         r.raise_for_status()
-        self.pace = quota_delay(r.headers)
+        self.pace = max(quota_delay(r.headers), self.floor if hosted else 0.0)
         return parse_response(r.json(), lat, lon, time.monotonic(), max_dist=radius)
+
+
+class AdsbFi(Source):
+    """adsb.fi's open data, a backup used only while every other source is out
+    of requests or not answering. Free, no key, personal non-commercial use,
+    up to 1 request a second; asked here every FALLBACK_S at most. Its terms
+    ask for credit and a link: https://adsb.fi (also in the README)."""
+    name = "adsb.fi"
+    fallback = True
+    URL = "https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{radius}"
+
+    def __init__(self):
+        super().__init__()
+        self.floor = FALLBACK_S
+
+    def fetch(self, s, lat, lon, radius):
+        url = self.URL.format(lat=f"{lat:.4f}", lon=f"{lon:.4f}", radius=radius)
+        r = http.session().get(url, timeout=http.TIMEOUT)
+        if r.status_code == 429:
+            raise QuotaExceeded(retry_after(r.headers, default=600), "adsb.fi")
+        r.raise_for_status()
+        self.pace = FALLBACK_S
+        return parse_response(r.json(), lat, lon, time.monotonic(), max_dist=radius)
+
+
+FALLBACK_S = 30      # the backup feed's pace: far below its 1 request a second
 
 
 DETAILS = ("type", "reg", "category", "military")
@@ -311,7 +364,7 @@ class AircraftFeed(threading.Thread):
         self.store = store
         if sources is None:
             from .opensky import OpenSky
-            sources = [AdsbLol(), OpenSky()]
+            sources = [AdsbLol(), OpenSky(), AdsbFi()]
         self.sources = sources
         self.snapshot = Snapshot()
         self.version = 0
@@ -331,13 +384,37 @@ class AircraftFeed(threading.Thread):
         self._wake.set()
 
     def _active(self, s=None):
+        """The sources to ask now: the usual ones, plus a backup (adsb.fi)
+        only while every usual one is out of requests or not answering."""
         s = s or self.store.snapshot()
-        return [src for src in self.sources if src.enabled(s)]
+        main = [src for src in self.sources if src.enabled(s) and not src.fallback]
+        if not main or all(self._down(src) for src in main):
+            return main + [src for src in self.sources if src.enabled(s) and src.fallback]
+        return main
+
+    @staticmethod
+    def _down(src):
+        return src.limited or src.failures >= 2 or (
+            src.ok_time and time.monotonic() - src.ok_time > STALE_S)
+
+    @property
+    def on_backup(self):
+        """True while planes come from a backup source alone."""
+        now = time.monotonic()
+        act = self._active()
+        live = [src for src in act if src.ok_time and now - src.ok_time < STALE_S]
+        return bool(live) and all(src.fallback for src in live)
 
     @property
     def limited(self):
-        act = self._active()
-        return bool(act) and all(src.limited for src in act)
+        act = [src for src in self._active() if not src.fallback]
+        return bool(act) and all(src.limited for src in act) and not self.on_backup
+
+    @property
+    def limited_until(self):
+        """Monotonic time the first source's limit is over, or None."""
+        act = [src for src in self._active() if src.limited and not src.fallback]
+        return min((src.due for src in act), default=None) if self.limited else None
 
     @property
     def interval(self):
@@ -348,6 +425,7 @@ class AircraftFeed(threading.Thread):
 
     def fetch_source(self, src, s):
         refresh = s.get("refresh_s", 10)
+        src.last_try = time.monotonic()
         try:
             lat, lon = s.get("lat"), s.get("lon")
             if lat is None or lon is None:
@@ -368,6 +446,13 @@ class AircraftFeed(threading.Thread):
             delay = min(120, refresh * (2 ** min(src.failures, 4)))
             log.info("%s fetch failed (%d): %s", src.name, src.failures, e)
         src.due = time.monotonic() + delay
+
+    def ask_sooner(self):
+        """After a poke: ask again now, but never sooner than a source's floor
+        after its last request, and never while it waits out a limit."""
+        for src in self.sources:
+            if not src.limited:
+                src.due = min(src.due, src.last_try + src.floor)
 
     def _remember(self, acs):
         for ac in acs:
@@ -397,8 +482,7 @@ class AircraftFeed(threading.Thread):
                 continue
             if self._poked:
                 self._poked = False
-                for src in self.sources:
-                    src.due = 0.0
+                self.ask_sooner()
             s = self.store.snapshot()
             active = self._active(s)
             now = time.monotonic()

@@ -87,6 +87,11 @@ def lock_rect():
     return r.move(0, -(KEY_H + KEY_GAP))
 
 
+def view_rect():
+    """VIEW sits on its own, stacked right above TFC (LOCK's twin on the left)."""
+    return key_rect(0).move(0, -(KEY_H + KEY_GAP))
+
+
 def key_rects(keys):
     """One rect per soft key; a key may span several of the 5 slots."""
     out, slot = [], 0
@@ -872,6 +877,8 @@ class Cockpit(Layout, WifiPage, PowerPage, SetupPage):
         if self._lock_shown(v):
             self._key(frame, v.theme, lock_rect(), "LOCKED" if v.locked else "LOCK",
                       v.locked or v.pressed == "LOCK", v.theme.wx[3] if v.locked else None)
+            view = "ROSE" if v.settings.get("view") == "rose" else "ARC"
+            self._key(frame, v.theme, view_rect(), f"VIEW {view}", v.pressed == "view")
 
     @staticmethod
     def _lock_shown(v):
@@ -948,6 +955,8 @@ class Cockpit(Layout, WifiPage, PowerPage, SetupPage):
                 return ("key", k[0])
         if self._lock_shown(v) and lock_rect().inflate(0, 8).collidepoint(pos):
             return ("key", "LOCK")
+        if self._lock_shown(v) and view_rect().inflate(0, 8).collidepoint(pos):
+            return ("menu", "view")
         for rect, action in self._buttons:
             if rect.collidepoint(pos):
                 return action

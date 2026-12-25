@@ -98,6 +98,7 @@ Tests: `pip install pytest`, then `python -m pytest`.
 | WX | Weather radar in airborne colors (green, yellow, red, magenta). Tap it for current conditions + the next 24 h |
 | RNG ▲ ▼ | Range, 5 to 120 NM. Pinch works too, or Ctrl + scroll on a PC |
 | LOCK | Stays on this screen at this zoom. Tap again to unlock |
+| VIEW | ARC (what's ahead) or ROSE (all 360°), for planes and weather. Tap to switch |
 | MENU | View, style, palette, start over, phone setup, Wi-Fi, updates, power, about |
 
 ### Styles
@@ -108,7 +109,7 @@ MENU → STYLE switches between three (see them all in [sample-images](sample-im
 - Console: a panel of old monitors w/ a phosphor sweep. Tap the lit FLIGHT or WEATHER key to hide the side column. Uses more CPU than the others b/c of the sweep.
 - LCARS: the Star Trek look (more below).
 
-VIEW works in all three: ARC shows the 100° the arc faces, ROSE shows all 360°. It's in MENU on Cockpit and LCARS, and on Console it's the VIEW key above LOCK. Pick which way the arc faces on the phone page.
+VIEW works in all three, on the plane radar and the weather radar: ARC shows what's ahead (the way the arc faces), ROSE shows all 360°. Tap the VIEW key on either radar to switch both (Cockpit: above TFC; Console: above LOCK; LCARS: bottom right of the radar). Pick which way the arc faces on the phone page.
 
 Palettes: Default Neon, Mono Green, Desert Duo, Enterprise and Icing. Planes are colored by type, and red is saved for emergency squawks.
 
@@ -173,7 +174,9 @@ Get your own keys, don't use mine. Planes come from two places, adsb.lol and Ope
 | [adsb.lol](https://api.adsb.lol/docs) | 500 requests a day | 1,000 a day (more if you feed them data) |
 | [OpenSky](https://opensky-network.org) | 400 a day | 4,000 a day w/ a free account |
 
-W/ both free keys the planes update about every 12 s. W/o keys it's more like every couple minutes. The radar spaces its requests out so they last all day, stops asking while the screen sleeps at night, and keeps the planes gliding along their heading between updates.
+W/ both free keys the planes update about every 12 s. W/o keys it's more like every couple minutes. The radar spaces its requests out so they last all day (it only uses about 85% of each daily limit, so restarts and range changes can't push it over), stops asking while the screen sleeps at night, and keeps the planes gliding along their heading between updates. If a site does say its limit is used up, the radar stops asking it until the limit resets and shows DAILY LIMIT · BACK at the time it will.
+
+If both are out of requests or not answering, the radar falls back to [adsb.fi](https://adsb.fi)'s open data (no key, personal non-commercial use only, credit to adsb.fi) once every 30 s and shows BACKUP FEED: ADSB.FI until they're back.
 
 To set them up, open the phone page → DATA:
 
@@ -182,13 +185,13 @@ To set them up, open the phone page → DATA:
 
 Then hit EXEC. Keys live in `settings.json` on the Pi, which git ignores. The phone page only shows the last 4 characters, and each key only goes to its own site. Never put a key in the code or commit it.
 
-Heads up: the no-key limits are per IP, so running the radar on your PC at home uses up the Pi's share too.
+Heads up: the no-key limits are per IP, so running the radar on your PC at home uses up the Pi's share too. Same w/ a key: a PC and a Pi using the same adsb.lol key share its 1,000 a day.
 
 ## Data sources
 
 | Data | Source |
 | --- | --- |
-| Aircraft | [adsb.lol](https://api.adsb.lol/docs) + [OpenSky Network](https://opensky-network.org), merged (free keys recommended, see [API keys](#api-keys)) |
+| Aircraft | [adsb.lol](https://api.adsb.lol/docs) + [OpenSky Network](https://opensky-network.org), merged (free keys recommended, see [API keys](#api-keys)); [adsb.fi](https://adsb.fi) open data as the backup |
 | Routes | [adsbdb.com](https://www.adsbdb.com), a best guess, hence "ROUTE MAY VARY" |
 | Weather radar | Iowa Environmental Mesonet NEXRAD composite |
 | Conditions | [Open-Meteo](https://open-meteo.com) |
