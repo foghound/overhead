@@ -311,12 +311,20 @@ class App:
             return ("SET HOME: MENU", "warn")
         snap = self.feed.snapshot
         if self.feed.limited:
-            return ("ADS-B LIMIT", "warn")
+            # every plane source is out of requests for today: say when it's back
+            until = getattr(self.feed, "limited_until", None)
+            if until is None:
+                return ("DAILY LIMIT", "warn")
+            back = dt.datetime.now() + dt.timedelta(seconds=max(0, until - now))
+            return (f"DAILY LIMIT · BACK {greeting.clock_text(back, s.get('clock', '24'))}",
+                    "warn")
         if not snap.ok_time:
             return ("NO LINK", "warn") if snap.failures >= 2 else ("ACQUIRING", "dim")
         age = now - snap.ok_time
         if age > max(60, 3 * getattr(self.feed, "interval", s["refresh_s"])):
-            return (f"OFFLINE {int(age // 60)} MIN", "warn")
+            return (f"PLANES {int(age // 60)} MIN OLD", "warn")
+        if getattr(self.feed, "on_backup", False):
+            return ("BACKUP FEED: ADSB.FI", "dim")
         return ("ADS-B LIVE", "dim")
 
     def wx_status(self, s, now):

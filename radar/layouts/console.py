@@ -6,11 +6,12 @@ labels, mode keys with lamps and status lamps.
 
   FLIGHT   TRK-1 scope with a phosphor sweep: all 360° (VIEW ROSE), or the
            100° fan the arc faces (VIEW ARC), swept side to side; the VIEW
-           key above LOCK switches between them
+           key above LOCK switches both radars
            ALR-2 transponder alerts (red for emergencies)
            ALT-3 traffic by altitude
            a tapped plane: TRK-2 selected track fills the right column
-  WEATHER  WX-1 120° airborne-style weather fan
+  WEATHER  WX-1 120° airborne-style weather fan (VIEW ARC), or all 360° on
+           TRK-1's rings (VIEW ROSE)
            CUR-2 conditions now, FCST-3 chance of precip for 24 hours
            a tap on the radar: CUR-2 full conditions fills the right column
   SETUP    CFG-1 settings on the big monitor
@@ -31,7 +32,7 @@ from ..greeting import clock_text
 from ..icons import ICON_CACHE, icon_for
 from .base import (AIRPORT_TABS, DELEGATED, MENU_ROWS, Layout, airport_facts, airport_labels,
                    airport_symbols, board_empty, board_note, board_rows, fit_header, fit_lines,
-                   menu_columns, nearest)
+                   menu_columns, nearest, ring_label)
 from .cockpit import ARC_HALF, Cockpit, Geom
 
 W, H = config.SCREEN_W, config.SCREEN_H
@@ -561,6 +562,9 @@ class Console(Layout):
         s = v.settings
         rng = s["range_nm"]
         heading = round(s.get("arc_heading") or 0) % 360
+        if not self._arc_view(v):
+            self._wx_rose(frame, v, rng)
+            return
         facing = f" · FACING {heading:03d}°" if heading else ""
         self._engrave(frame, f"WX-1 · WEATHER RADAR · RNG {rng:g} NM{facing}", self.trk)
         box = inner(self.trk)
@@ -581,6 +585,27 @@ class Console(Layout):
             px, py = D.polar(ox, oy, self.fan_r * val / rng, -FAN_HALF)
             self.f.text(f"{val:g}", 16, th.grey, "bold").blit(frame, px - 4, py + 14, "right")
         pygame.draw.polygon(frame, th.text, [(ox, oy - 9), (ox - 9, oy + 8), (ox + 9, oy + 8)])
+        self._wx_extras(frame, v, box)
+
+    def _wx_rose(self, frame, v, rng):
+        """VIEW ROSE on WX-1: all 360° on TRK-1's rings, north up."""
+        th = v.theme
+        self._engrave(frame, f"WX-1 · WEATHER RADAR · RNG {rng:g} NM", self.trk)
+        box = inner(self.trk)
+        cx, cy, r = self.scope_c[0], self.scope_c[1], self.scope_r
+        if v.wx_radar is not None:
+            g = Geom(cx, cy, r, "rose", 0, box, ts=1.0, ss=1.0)
+            frame.blit(self._cockpit._wx_layer(g, v.wx_radar, th, rng), (0, 0))
+        frame.blit(self._rings(th), (0, 0), special_flags=ADD)
+        for k in (1, 2, 3):
+            px, py = D.polar(cx, cy, r * k / 3, 135)    # clear of VIEW and LOCK
+            self.f.text(ring_label(rng * k / 3), 16, th.grey, "bold").blit(frame, px + 6, py + 14)
+        pygame.draw.polygon(frame, th.text, [(cx, cy - 9), (cx - 9, cy + 8), (cx + 9, cy + 8)])
+        self._wx_extras(frame, v, box)
+
+    def _wx_extras(self, frame, v, box):
+        """WX-1's labels, legend, status and keys, in both views."""
+        th = v.theme
         self.f.text("WX · GAIN CAL", 16, th.active, "bold", 2).blit(frame, box.x + 12,
                                                                     box.y + 25)
         x = box.right - 14
@@ -591,6 +616,7 @@ class Console(Layout):
                 frame, x - 16, y, "right")
         self.f.text(v.wx_status[0], 13, th.dim, "bold", 2).blit(frame, box.right - 12,
                                                                box.bottom - 12, "right")
+        self._view_button(frame, v)
         self._lock_button(frame, v)
 
     @staticmethod

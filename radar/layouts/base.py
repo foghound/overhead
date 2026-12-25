@@ -264,6 +264,12 @@ def fit_header(measure, full, short, room, big, mid, small, wrap=False, cache=No
     return out
 
 
+def ring_label(nm):
+    """A ring's distance: whole numbers as they are, thirds to one decimal
+    (20 NM rings read 6.7 and 13.3, not 6.66667)."""
+    return f"{nm:g}" if abs(nm - round(nm)) < 0.05 else f"{nm:.1f}"
+
+
 def fit_lines(make, text, room, size):
     """A short line of text that has to stay inside `room` pixels, like the
     weather beside the temperature: [rendered line, ...]. One line if it

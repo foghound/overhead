@@ -766,3 +766,46 @@ def test_long_weather_stays_on_its_panel(app, style, panel, monkeypatch):
                 and r.bottom < 560]
         right = 1010 - 8
     assert mine and all(r.right <= right for r in mine)
+
+
+@pytest.mark.parametrize("style", ["cockpit", "console", "lcars"])
+def test_view_key_on_the_radar_in_every_style(app, style):
+    """VIEW is a key on the flight screen in every style, no menu needed."""
+    app.on_settings_changed(app.store.update({"style": style, "view": "rose"}))
+    app.screen, app.fade, app.panel = "flight", 1.0, None
+    view = _frame(app)
+    if style == "cockpit":
+        from radar.layouts.cockpit import view_rect
+        at = view_rect().center
+    else:
+        at = next(r.center for r, a in app.layout._buttons if a == ("menu", "view"))
+    app.tap(at, view)
+    assert app.settings()["view"] == "arc" and app.panel is None
+    view = _frame(app)
+    app.tap(at, view)
+    assert app.settings()["view"] == "rose"
+
+
+def test_lcars_ring_numbers_are_rounded():
+    from radar.layouts.lcars import ring_label
+    assert [ring_label(20 * k / 3) for k in (1, 2)] == ["6.7", "13.3"]
+    assert [ring_label(30 * k / 3) for k in (1, 2)] == ["10", "20"]
+    assert ring_label(2.5) == "2.5"
+
+
+@pytest.mark.parametrize("style", ["cockpit", "console", "lcars"])
+@pytest.mark.parametrize("hidden", [False, True])
+def test_view_key_switches_the_weather_radar_too(app, style, hidden):
+    app.on_settings_changed(app.store.update({"style": style, "view": "arc"}))
+    app.screen, app.fade, app.panel, app.side_hidden = "weather", 1.0, None, hidden
+    view = _frame(app)
+    if style == "cockpit":
+        from radar.layouts.cockpit import view_rect
+        at = view_rect().center
+    else:
+        at = next(r.center for r, a in app.layout._buttons if a == ("menu", "view"))
+    app.tap(at, view)
+    assert app.settings()["view"] == "rose" and app.screen == "weather" and app.panel is None
+    _frame(app)                       # the weather in rose renders
+    app.panel = "conditions"
+    _frame(app)

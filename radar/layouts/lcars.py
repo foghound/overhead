@@ -9,7 +9,7 @@ blocks for buttons, labels in tall condensed capitals.
   FLIGHT   a 360° sensor scope (VIEW ROSE), or the 100° fan the arc faces
            (VIEW ARC); the side column has TRANSPONDER and ALTITUDE, or a
            tapped plane's TRACK data
-  WEATHER  a 120° weather fan; the side column has CONDITIONS NOW and
+  WEATHER  a 120° weather fan (VIEW ARC) or all 360° (VIEW ROSE); the side column has CONDITIONS NOW and
            PRECIP, or the full conditions after a tap on the radar
   SETUP    every setting across the content area
 
@@ -39,7 +39,7 @@ from ..icons import ICON_CACHE, icon_for
 from ..stardate import stardate_text
 from ..themes import DEFAULT_LCARS, LCARS_PALETTES, LCARS_SLOTS, LCARS_UI, rgb
 from .base import (AIRPORT_TABS, DELEGATED, MENU_ROWS, airport_facts, board_empty, board_note,
-                   board_rows, fit_header, fit_lines, menu_columns)
+                   board_rows, fit_header, fit_lines, menu_columns, ring_label)
 from .cockpit import ARC_HALF, Cockpit, Geom
 from .console import EMERGENCY_WORD, INSET, WX_NAMES, Console, fan_rings, inner
 
@@ -76,6 +76,7 @@ TOP_SEGS = (520, 600)    # where the top bar's first two segments end
 BOT_SEGS = (430, 540)    # and the bottom bar's
 CODE = "FG HND"          # the panels' "XX XXX" letter code (here: the author's)
 PILL = (162, 54)         # a standard button: about 1:3
+VIEW_PILL = (116, 36)    # VIEW: smaller, tucked in the radar's corner
 INK_PAD = 7              # every label sits this far above its bubble's bottom edge
 SECTION_H = 32           # side column headings
 
@@ -168,6 +169,7 @@ class Lcars(Console):
             self._fan(frame, v)
         else:
             self._scope(frame, v)
+        self._view_button(frame, v)
         if wide:
             if v.screen == "flight":
                 self._alert_overlay(frame, v)
@@ -345,8 +347,11 @@ class Lcars(Console):
             self.ink(frame, code, 16, r.x + 10, r.y + 20, "left")
             self._buttons.append((r.inflate(4, 4), ("key", key)))
         status = v.wx_status[0] if v.screen == "weather" else v.feed_status[0]
-        if status:
-            self.ink(frame, status, 18, FILLER.right - 12, FILLER.bottom - INK_PAD)
+        if status:   # a long one (DAILY LIMIT · BACK 19:00) takes two lines
+            lines = fit_lines(lambda t, sz: self.f.text(t, sz, INK, "cond-bold", 1),
+                              status.replace(" · ", " "), FILLER.w - 24, 18)
+            for i, ln in enumerate(reversed(lines)):
+                ln.blit(frame, FILLER.right - 12, FILLER.bottom - INK_PAD - i * 20, "right", SUB)
 
     # ------------------------------------------------------------------ scope
     def _scope(self, frame, v):
@@ -360,7 +365,7 @@ class Lcars(Console):
         keepout = []
         for k in (1, 2):
             px, py = D.polar(cx, cy, r * k / 3, 135)
-            num = self.t(f"{rng * k / 3:g}", 17, self.c.a9)
+            num = self.t(ring_label(rng * k / 3), 17, self.c.a9)
             num.blit(frame, px + 4, py + 14)
             keepout.append(pygame.Rect(round(px - 6), round(py + 12 - num.cap),
                                        round(num.width + 16), round(num.cap + 4)))
@@ -469,6 +474,9 @@ class Lcars(Console):
         rng = s["range_nm"]
         heading = round(s.get("arc_heading") or 0) % 360
         box = inner(self.trk)
+        if not self._arc_view(v):
+            self._wx_rose(frame, v, rng, box)
+            return
         ox, oy = self.fan_o
         if v.wx_radar is not None:
             g = Geom(ox, oy, self.fan_r, "arc", heading, box, ts=1.0, ss=1.0, half=FAN_HALF)
@@ -486,7 +494,24 @@ class Lcars(Console):
         pygame.draw.polygon(frame, self.c.a5, [(ox, oy - 9), (ox - 9, oy + 8), (ox + 9, oy + 8)])
         if heading:
             self.t(f"FACING {heading:03d}°", 19, self.c.a8).blit(frame, box.x + 4, box.y + 22)
-        # legend: small blocks, heaviest first
+        self._wx_legend(frame, th, box)
+
+    def _wx_rose(self, frame, v, rng, box):
+        """VIEW ROSE on WEATHER: all 360° on the flight scope's rings."""
+        th = v.theme
+        cx, cy, r = self.scope_c[0], self.scope_c[1], self.scope_r
+        if v.wx_radar is not None:
+            g = Geom(cx, cy, r, "rose", 0, box, ts=1.0, ss=1.0)
+            frame.blit(self._cockpit._wx_layer(g, v.wx_radar, th, rng), (0, 0))
+        frame.blit(self._rings(th), (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+        for k in (1, 2, 3):
+            px, py = D.polar(cx, cy, r * k / 3, 135)
+            self.t(ring_label(rng * k / 3), 17, self.c.a9).blit(frame, px + 4, py + 14)
+        pygame.draw.polygon(frame, self.c.a5, [(cx, cy - 7), (cx - 6, cy + 6), (cx + 6, cy + 6)])
+        self._wx_legend(frame, th, box)
+
+    def _wx_legend(self, frame, th, box):
+        """Small blocks, heaviest first, top right of the radar."""
         x = box.right - 4
         for n, i in enumerate((3, 2, 1, 0)):
             y = box.y + 4 + n * 26
@@ -650,6 +675,18 @@ class Lcars(Console):
             self._buttons.append((pygame.Rect(x0 - 6, y - 21, x1 - x0 + 12, 28), ("select", hx)))
         self.t(board_note(v), 16, self.c.a9).blit(frame, x0, CONTENT.bottom - 18)
         self._close(frame)
+
+    def _view_button(self, frame, v):
+        """VIEW: a small button in the radar's bottom right corner, clear of
+        the scope and the fan. ARC or ROSE."""
+        label = "VIEW " + ("ARC" if self._arc_view(v) else "ROSE")
+        col = D.mix(self.c.a3, (255, 255, 255), 0.45) if v.pressed == "view" else self.c.a3
+        box = inner(self.trk)
+        r = pygame.Rect(0, 0, *VIEW_PILL)
+        r.bottomright = (box.right, box.bottom)
+        frame.blit(self._pill(r.size, col), r.topleft)
+        self.ink(frame, label, 20, r.right - r.h // 2, r.bottom - 6)
+        self._buttons.append((r.inflate(12, 12), ("menu", "view")))
 
     def _close(self, frame):
         """CLOSE: a standard button, bottom right of the side column."""
