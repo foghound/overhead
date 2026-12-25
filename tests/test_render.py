@@ -133,13 +133,15 @@ def test_power_page_keys(app, monkeypatch):
     assert app.screen == "weather"
     app.open_power()
     view = _frame(app)
-    app.tap((512, 566), view)                     # SLEEP
+    app.tap((512, 566), view)                     # an empty key does nothing
+    assert app.screen == "power"
+    app.tap((512, 190), view)                     # the SLEEP card
     assert app.screen == "weather" and app.power.forced
 
     app.power.forced = False
     app.open_power()
     view = _frame(app)
-    app.tap((913, 566), view)                     # SHUT DOWN
+    app.tap((512, 390), view)                     # the SHUT DOWN card
     assert app.screen == "shutdown"
     app.tap((112, 566), _frame(app))              # no way back once started
     assert app.screen == "shutdown"
@@ -169,8 +171,8 @@ def test_power_off_dry_run_and_missing_systemctl(monkeypatch):
 
 
 # ------------------------------------------------------------------ console
-def _console(app):
-    app.on_settings_changed(app.store.update({"style": "console"}))
+def _console(app, view="rose"):
+    app.on_settings_changed(app.store.update({"style": "console", "view": view}))
     app.screen, app.fade = "flight", 1.0
     view = _frame(app)
     from radar.layouts.console import Console
@@ -511,8 +513,8 @@ LC_LOCK, LC_SETUP, LC_CLOSE = (85, 438), (85, 504), (933, 563)
 LC_STYLE, LC_PALETTE = (260, 295), (260, 375)    # setup, left column rows 2 and 3
 
 
-def _lcars(app):
-    app.on_settings_changed(app.store.update({"style": "lcars"}))
+def _lcars(app, view="rose"):
+    app.on_settings_changed(app.store.update({"style": "lcars", "view": view}))
     app.screen, app.fade = "flight", 1.0
     view = _frame(app)
     from radar.layouts.lcars import Lcars
@@ -654,3 +656,113 @@ def test_lcars_uses_a_supplied_font(tmp_path):
     f = Fonts(local_dir=tmp_path)
     assert f.lcars_font == tmp_path / "lcars.ttf"
     assert f.text("FLIGHT", 24, (255, 255, 255), "cond-bold").width > 0
+
+
+def _menu_button(app, item):
+    """Where the menu draws one item, from the layout's own buttons."""
+    for rect, action in app.layout._buttons:
+        if action == ("menu", item):
+            return rect.center
+    raise AssertionError(f"no {item} in the menu")
+
+
+@pytest.mark.parametrize("style", ["cockpit", "console", "lcars"])
+def test_view_toggles_in_every_style(app, style):
+    """VIEW: in MENU on Cockpit and LCARS, on the scope on Console."""
+    app.on_settings_changed(app.store.update({"style": style, "view": "rose"}))
+    app.screen, app.fade = "flight", 1.0
+    app.panel = None if style == "console" else "menu"
+    view = _frame(app)
+    assert app.menu(app.settings())["items"]["view"][2] == "ROSE>"
+    app.tap(_menu_button(app, "view"), view)
+    assert app.settings()["view"] == "arc"
+    view = _frame(app)
+    assert app.menu(app.settings())["items"]["view"][2] == "ARC>"
+    app.tap(_menu_button(app, "view"), view)
+    assert app.settings()["view"] == "rose"
+
+
+@pytest.mark.parametrize("style", ["console", "lcars"])
+@pytest.mark.parametrize("heading", [0, 45, 180, 300])
+@pytest.mark.parametrize("hidden", [False, True])
+def test_arc_scope_shows_only_the_arc(app, style, heading, hidden):
+    """VIEW ARC on Console and LCARS: planes and airports only inside the
+    100° the arc faces, none behind the origin."""
+    import time
+    from radar.layouts.cockpit import ARC_HALF
+    app.on_settings_changed(app.store.update({"style": style, "view": "rose",
+                                              "arc_heading": heading}))
+    app.screen, app.fade, app.panel, app.side_hidden = "flight", 1.0, None, hidden
+    s = app.settings()
+    now = time.monotonic()
+    wall = __import__("datetime").datetime(2026, 12, 25, 9)
+    tracks = app.tracks(s, now)
+    app.render(s, now, wall, tracks)
+    lay = app.layout
+    rose = len(lay._hits)
+    app.store.update({"view": "arc"})
+    s = app.settings()
+    for t in (now, now + 1.3, now + 2.7):          # Console: the sweep at different angles
+        app.render(s, t, wall, tracks)
+    assert len(lay._hits) <= rose
+    rng = s["range_nm"]
+    inside = [t for t in tracks if t.dist <= rng
+              and abs((t.bearing - heading + 180) % 360 - 180) <= ARC_HALF]
+    assert {h for h, _, _ in lay._hits} == {t.hex for t in inside}
+    ox, oy = lay.fan_o
+    for _, x, y in lay._hits:
+        assert y <= oy + 0.5 and (x - ox) ** 2 + (y - oy) ** 2 <= (lay.fan_r + 1) ** 2
+    for _, x, y, _r in lay._ap_hits:
+        assert y <= oy + 0.5
+    app.panel = "aircraft"
+    if inside:
+        app.selected_hex = inside[0].hex
+    app.render(s, now, wall, tracks)
+
+
+def test_fit_lines_wraps_without_shrinking():
+    from types import SimpleNamespace
+    from radar.layouts.base import fit_lines
+
+    def make(t, sz):
+        return SimpleNamespace(text=t, size=sz, width=len(t) * sz)
+    assert [ln.text for ln in fit_lines(make, "LT RAIN", 200, 20)] == ["LT RAIN"]
+    two = fit_lines(make, "HVY SNOW SHWR", 200, 20)
+    assert [ln.text for ln in two] == ["HVY SNOW", "SHWR"]
+    assert all(ln.size == 20 for ln in two)       # same size, just more lines
+    assert len(fit_lines(make, "WORD", 10, 20)) == 1
+
+
+@pytest.mark.parametrize("style", ["console", "lcars"])
+@pytest.mark.parametrize("panel", [None, "conditions"])
+def test_long_weather_stays_on_its_panel(app, style, panel, monkeypatch):
+    """The weather beside the temperature never runs off its panel, even
+    with a three-character temperature."""
+    import dataclasses
+    import time
+    from radar.gfx import text as T
+    app.on_settings_changed(app.store.update({"style": style}))
+    app.weather.conditions = dataclasses.replace(app.weather.conditions,
+                                                 condition="HVY SNOW SHWR", temp=-12)
+    drawn = []
+    real = T.Text.blit if hasattr(T, "Text") else None
+    if real is None:
+        pytest.skip("no Text class to watch")
+
+    def watch(self, dst, x, baseline, anchor="left", flags=T.ADD):
+        r = real(self, dst, x, baseline, anchor, flags)
+        drawn.append(r)
+        return r
+    monkeypatch.setattr(T.Text, "blit", watch)
+    app.screen, app.panel, app.fade = "weather", panel, 1.0
+    s = app.settings()
+    now = time.monotonic()
+    app.render(s, now, __import__("datetime").datetime(2026, 12, 25, 9), app.tracks(s, now))
+    if style == "lcars":        # the side column, out to the screen edge
+        mine = [r for r in drawn if r.left >= 716]
+        right = 1014
+    else:                       # inside CUR-2's monitor (the lamps sit lower down)
+        mine = [r for r in drawn if r.left >= 628 and 158 < r.top < 286 + 300 * bool(panel)
+                and r.bottom < 560]
+        right = 1010 - 8
+    assert mine and all(r.right <= right for r in mine)

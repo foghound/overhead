@@ -6,8 +6,9 @@ blocks for buttons, labels in tall condensed capitals.
            it; the clock, date and stardate (stardate.py) in the top elbow
   sidebar  FLIGHT · WEATHER · RANGE − / + · LOCK · SETUP, then a filler
            block with the feed or weather status
-  FLIGHT   a 360° sensor scope; the side column has TRANSPONDER and
-           ALTITUDE, or a tapped plane's TRACK data
+  FLIGHT   a 360° sensor scope (VIEW ROSE), or the 100° fan the arc faces
+           (VIEW ARC); the side column has TRANSPONDER and ALTITUDE, or a
+           tapped plane's TRACK data
   WEATHER  a 120° weather fan; the side column has CONDITIONS NOW and
            PRECIP, or the full conditions after a tap on the radar
   SETUP    every setting across the content area
@@ -38,8 +39,8 @@ from ..icons import ICON_CACHE, icon_for
 from ..stardate import stardate_text
 from ..themes import DEFAULT_LCARS, LCARS_PALETTES, LCARS_SLOTS, LCARS_UI, rgb
 from .base import (AIRPORT_TABS, DELEGATED, MENU_ROWS, airport_facts, board_empty, board_note,
-                   board_rows, fit_header, menu_columns)
-from .cockpit import Cockpit, Geom
+                   board_rows, fit_header, fit_lines, menu_columns)
+from .cockpit import ARC_HALF, Cockpit, Geom
 from .console import EMERGENCY_WORD, INSET, WX_NAMES, Console, fan_rings, inner
 
 W, H = config.SCREEN_W, config.SCREEN_H
@@ -351,6 +352,9 @@ class Lcars(Console):
     def _scope(self, frame, v):
         th = v.theme
         rng = v.settings["range_nm"]
+        if self._arc_view(v):
+            self._arc_scope(frame, v, rng)
+            return
         frame.blit(self._rings(th), (0, 0), special_flags=pygame.BLEND_RGB_ADD)
         cx, cy, r = self.scope_c[0], self.scope_c[1], self.scope_r
         keepout = []
@@ -362,6 +366,34 @@ class Lcars(Console):
                                        round(num.width + 16), round(num.cap + 4)))
         self._keepout = keepout  # ring numbers stay readable under target labels
         pygame.draw.polygon(frame, self.c.a5, [(cx, cy - 7), (cx - 6, cy + 6), (cx + 6, cy + 6)])
+        self._targets(frame, v, rng)
+
+    def _arc_scope(self, frame, v, rng):
+        """VIEW ARC: the fan the arc faces, drawn like the weather fan."""
+        heading = self._heading(v)
+        box = inner(self.trk)
+        ox, oy = self.fan_o
+        r = self.fan_r
+        D.arc(frame, self.c.a8, ox, oy, r, -ARC_HALF, ARC_HALF, 2)
+        for b in (-ARC_HALF, ARC_HALF):
+            D.line(frame, self.c.a8, (ox, oy), D.polar(ox, oy, r, b), 2)
+        for b in range(-ARC_HALF, ARC_HALF + 1, 10):   # bearing ticks on the outer edge
+            inner_r = r - (12 if b % 30 == 0 else 6)
+            D.line(frame, self.c.a8 if b % 30 == 0 else D.fade(self.c.a8, 0.6),
+                   D.polar(ox, oy, inner_r, b), D.polar(ox, oy, r, b))
+        D.dashed_line(frame, D.fade(self.c.a9, 0.8), (ox, oy), (ox, oy - r + 16), 4, 6)
+        values = fan_rings(rng)
+        for val in values:
+            D.dashed_arc(frame, D.fade(self.c.a9, 0.8), ox, oy, r * val / rng, -ARC_HALF,
+                         ARC_HALF, 4, 6)
+        keepout = []
+        for val in values + [rng]:   # along the center line, just inside each ring
+            num = self.t(f"{val:g}", 19, self.c.a8)
+            keepout.append(num.blit(frame, ox + 7, oy - r * val / rng + 22).inflate(12, 6))
+        self._keepout = keepout
+        pygame.draw.polygon(frame, self.c.a5, [(ox, oy - 9), (ox - 9, oy + 8), (ox + 9, oy + 8)])
+        if heading:
+            self.t(f"FACING {heading:03d}°", 19, self.c.a8).blit(frame, box.x + 4, box.y + 22)
         self._targets(frame, v, rng)
 
     def _marker(self, frame, th, t, x, y, col, k, selected):
@@ -634,11 +666,15 @@ class Lcars(Console):
         big = self.t(U.temp(c.temp, units, False), 84, th.active)
         big.blit(frame, SIDE_X, CONTENT.y + 112)
         xt = SIDE_X + max(112, big.width + 22)
-        self.t((c.condition or "---").upper()[:16], 26, th.text).blit(frame, xt, CONTENT.y + 74)
+        lines = fit_lines(lambda t, sz: self.t(t, sz, th.text), (c.condition or "---").upper(),
+                          X1 - xt, 26)
+        two = len(lines) > 1      # a long one takes two lines, H / L moves down
+        for ln, y in zip(lines, (62, 90) if two else (74,)):
+            ln.blit(frame, xt, CONTENT.y + y)
+        y = CONTENT.y + (126 if two else 108)
         h = self.t(f"H {U.temp(c.hi, units, False)}", 24, th.warn)
-        h.blit(frame, xt, CONTENT.y + 108)
-        self.t(f"L {U.temp(c.lo, units, False)}", 24, th.label).blit(
-            frame, xt + h.width + 16, CONTENT.y + 108)
+        h.blit(frame, xt, y)
+        self.t(f"L {U.temp(c.lo, units, False)}", 24, th.label).blit(frame, xt + h.width + 16, y)
         y = CONTENT.y + 150
         self._section(frame, y, "PRECIP · 24 HRS", self.c.a4)
         self._precip_chart(frame, v, c, SIDE_X, X1, CONTENT.bottom - 92, bar_h=96)
@@ -654,8 +690,11 @@ class Lcars(Console):
             metric = U.metric(units)
             big = self.t(U.temp(c.temp, units), 60, th.active)
             big.blit(frame, x0, CONTENT.y + 94)
-            self.t((c.condition or "---").upper()[:16], 24, th.text).blit(
-                frame, x0 + big.width + 16, CONTENT.y + 94)
+            xt = x0 + big.width + 16
+            lines = fit_lines(lambda t, sz: self.t(t, sz, th.text),
+                              (c.condition or "---").upper(), x1 - xt, 24)
+            for ln, y in zip(lines, (70, 94) if len(lines) > 1 else (94,)):
+                ln.blit(frame, xt, CONTENT.y + y)
             if c.precip_1h is None:
                 pr = "---"
             else:
@@ -705,7 +744,7 @@ class Lcars(Console):
         col_x = (CONTENT.x, CONTENT.x + CONTENT.w // 2 + 10)
         col_w = CONTENT.w // 2 - 10
         pill_w, pill_h, pitch = 180, 54, 76
-        for col, items in enumerate(menu_columns(m.get("items", {}), "range")):
+        for col, items in enumerate(menu_columns(m.get("items", {}), "view")):
             x = col_x[col]
             for i, (item, label, value, role) in enumerate(items):
                 y = CONTENT.y + 12 + i * pitch
