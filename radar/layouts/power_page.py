@@ -1,17 +1,24 @@
 """Power page for the Cockpit layout (MENU → POWER): sleep the screen or shut
-the radar down. Also the "shutting down" screen shown just before power off."""
+the radar down, each a big button with what it does written on it. Also the
+"shutting down" screen shown just before power off."""
 
 import pygame
 
-PPANEL = pygame.Rect(16, 100, 992, 398)
-X0 = PPANEL.x + 18
+X0 = 48                                  # text inside the cards
+CARD_X, CARD_W, CARD_H = 16, 992, 186
+CARD_Y = (100, 100 + CARD_H + 12)        # SLEEP, SHUT DOWN
 
 
 def power_softkeys(screen):
     if screen == "shutdown":
         return []
-    return [("CANCEL", "CANCEL"), ("", ""), ("SLEEP", "SLEEP"), ("", ""),
-            ("SHUTDOWN", "SHUT DOWN")]
+    return [("CANCEL", "<RETURN"), ("", "", 4)]
+
+
+def power_cards():
+    """[(key, rect)]: SLEEP and SHUT DOWN are big buttons, like START OVER's."""
+    return [(key, pygame.Rect(CARD_X, y, CARD_W, CARD_H))
+            for key, y in zip(("SLEEP", "SHUTDOWN"), CARD_Y)]
 
 
 class PowerPage:
@@ -25,26 +32,27 @@ class PowerPage:
             return
         self._header_text(frame, v)
         self._sub_header(frame, th, "POWER")
-        pygame.draw.rect(frame, th.panel_bg, PPANEL)
-        pygame.draw.rect(frame, th.panel_border, PPANEL, 2)
-
-        y = 150
-        self.f.text("SLEEP", 32, th.active, "extrabold", 2).blit(frame, X0, y)
         wake = (f"WAKES ON ITS OWN AT {s.get('wake_time', '06:00')}"
                 if s.get("sleep_enabled", True) else "STAYS OFF UNTIL TAPPED")
-        for i, line in enumerate(["TURNS THE SCREEN OFF. TAP IT TO WAKE IT UP.", wake]):
-            self.f.text(line, 20, th.text, "bold", 1).blit(frame, X0, y + 40 + i * 30)
-
-        pygame.draw.line(frame, th.rule, (X0, 262), (PPANEL.right - 18, 262))
-
-        y = 312
-        self.f.text("SHUT DOWN", 32, th.warn, "extrabold", 2).blit(frame, X0, y)
-        for i, line in enumerate(["TURNS THE RADAR OFF COMPLETELY.",
-                                  "TO TURN IT BACK ON, UNPLUG IT AND PLUG IT BACK IN."]):
-            self.f.text(line, 20, th.text, "bold", 1).blit(frame, X0, y + 40 + i * 30)
+        text = {"SLEEP": ("SLEEP>", th.active, th.key_border,
+                          ["TURNS THE SCREEN OFF. TAP IT TO WAKE IT UP.", wake]),
+                "SHUTDOWN": ("SHUT DOWN>", th.warn, th.warn,
+                             ["TURNS THE RADAR OFF COMPLETELY.",
+                              "TO TURN IT BACK ON, UNPLUG IT AND PLUG IT BACK IN."])}
+        for key, r in power_cards():
+            title, tcol, bcol, lines = text[key]
+            on = v.pressed == key
+            pygame.draw.rect(frame, th.key_bg, r)
+            pygame.draw.rect(frame, bcol, r, 3 if on else 2)
+            self.f.text(title, 30, tcol, "extrabold", 2).blit(frame, X0, r.y + 52)
+            for i, line in enumerate(lines):
+                self.f.text(line, 20, th.text, "bold", 1).blit(frame, X0, r.y + 96 + i * 30)
+            self._buttons.append((r, ("key", key)))
 
         if v.power_msg:
-            self.f.text(v.power_msg, 17, th.warn, "bold", 2).blit(frame, X0, PPANEL.bottom - 16)
+            r = power_cards()[1][1]
+            self.f.text(v.power_msg, 17, th.warn, "bold", 2).blit(frame, r.right - 24,
+                                                                  r.bottom - 20, "right")
 
     def _render_shutdown(self, frame, v):
         th = v.theme

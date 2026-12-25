@@ -81,8 +81,9 @@ def animate_dots(text, t):
 
 
 # The setup menu, the same in every layout: (left column, right column).
-# "own" is the layout's own first item (Cockpit: VIEW; Console: RANGE, since
-# it has no RNG keys). The update message goes under the left column.
+# "own" is the layout's own first item (Cockpit and LCARS: VIEW; Console:
+# RANGE, since it has no RNG keys, with VIEW on the scope instead). The
+# update message goes under the left column.
 MENU_GRID = (("own", "style", "theme", "glow", "startover"),
              ("wifi", "update", "power", "phone", "about"))
 MENU_ROWS = 5
@@ -142,7 +143,10 @@ def airport_symbols(frame, airports, xy, color, r, clip, taken, width=1, selecte
     Returns [(code, x, y, radius)] for airport_labels() and tapping."""
     out = []
     for code, size, dist, bearing in airports:
-        x, y = xy(dist, bearing)
+        pos = xy(dist, bearing)
+        if pos is None:   # off the scope (e.g. outside the arc)
+            continue
+        x, y = pos
         rr = max(3.0, r * AIRPORT_SCALE.get(size, 0.6))
         box = pygame.Rect(round(x - rr - 1), round(y - rr - 1), round(2 * rr + 2), round(2 * rr + 2))
         chosen = code == selected
@@ -258,6 +262,25 @@ def fit_header(measure, full, short, room, big, mid, small, wrap=False, cache=No
             cache.clear()
         cache[key] = out
     return out
+
+
+def fit_lines(make, text, room, size):
+    """A short line of text that has to stay inside `room` pixels, like the
+    weather beside the temperature: [rendered line, ...]. One line if it
+    fits, otherwise two, split where they come out the narrowest. It never
+    gets smaller, so it stays readable on a 5 inch screen. make(text, size)
+    renders."""
+    one = make(text, size)
+    words = text.split()
+    if one.width <= room or len(words) < 2:
+        return [one]
+    best = None
+    for i in range(1, len(words)):
+        lines = [make(" ".join(words[:i]), size), make(" ".join(words[i:]), size)]
+        w = max(ln.width for ln in lines)
+        if best is None or w < best[0]:
+            best = (w, lines)
+    return best[1]
 
 
 def airport_labels(frame, marks, make_text, taken, clip):

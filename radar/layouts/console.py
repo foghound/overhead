@@ -4,7 +4,9 @@ labels, mode keys with lamps and status lamps.
   COM-1  crew message: greeting plus a line about what's on screen
   MODE SELECT  FLIGHT · WEATHER · SETUP
 
-  FLIGHT   TRK-1 360° scope with a phosphor sweep
+  FLIGHT   TRK-1 scope with a phosphor sweep: all 360° (VIEW ROSE), or the
+           100° fan the arc faces (VIEW ARC), swept side to side; the VIEW
+           key above LOCK switches between them
            ALR-2 transponder alerts (red for emergencies)
            ALT-3 traffic by altitude
            a tapped plane: TRK-2 selected track fills the right column
@@ -28,9 +30,9 @@ from ..gfx.text import ADD
 from ..greeting import clock_text
 from ..icons import ICON_CACHE, icon_for
 from .base import (AIRPORT_TABS, DELEGATED, MENU_ROWS, Layout, airport_facts, airport_labels,
-                   airport_symbols, board_empty, board_note, board_rows, fit_header, menu_columns,
-                   nearest)
-from .cockpit import Cockpit, Geom
+                   airport_symbols, board_empty, board_note, board_rows, fit_header, fit_lines,
+                   menu_columns, nearest)
+from .cockpit import ARC_HALF, Cockpit, Geom
 
 W, H = config.SCREEN_W, config.SCREEN_H
 
@@ -348,9 +350,36 @@ class Console(Layout):
         return self._cell[1]
 
     # ------------------------------------------------------------------ TRK-1 scope
+    @staticmethod
+    def _arc_view(v):
+        """VIEW ARC: the flight scope shows the 100° fan the arc faces."""
+        return v.settings.get("view") == "arc"
+
+    @staticmethod
+    def _heading(v):
+        return round(v.settings.get("arc_heading") or 0) % 360
+
+    def _scope_xy(self, v, dist, bearing, rng):
+        """Where a plane or airport goes on the flight scope, or None when it's
+        off it (out of range, or outside the arc)."""
+        if self._arc_view(v):
+            rel = (bearing - self._heading(v) + 180) % 360 - 180
+            d = dist / rng * self.fan_r
+            if abs(rel) > ARC_HALF or d > self.fan_r:
+                return None
+            return D.polar(self.fan_o[0], self.fan_o[1], d, rel)
+        d = dist / rng * self.scope_r
+        if d > self.scope_r:
+            return None
+        return D.polar(self.scope_c[0], self.scope_c[1], d, bearing)
+
     def _scope(self, frame, v):
         th = v.theme
         rng = v.settings["range_nm"]
+        if self._arc_view(v):
+            self._arc_scope(frame, v, rng)
+            return
+        self._keepout = ()
         self._engrave(frame, f"TRK-1 · SURVEILLANCE · RNG {rng:g} NM", self.trk)
         cx, cy, r = self.scope_c[0], self.scope_c[1], self.scope_r
         a = (v.now % SWEEP_S) / SWEEP_S * 360
@@ -369,6 +398,58 @@ class Console(Layout):
         box = inner(self.trk)
         self.f.text(v.feed_status[0], 13, th.dim, "bold", 2).blit(frame, box.right - 12,
                                                                  box.bottom - 12, "right")
+        self._view_button(frame, v)
+        self._lock_button(frame, v)
+
+    def _arc_scope(self, frame, v, rng):
+        """VIEW ARC on TRK-1: the fan the arc faces, drawn like WX-1, with the
+        sweep swinging side to side across it."""
+        th = v.theme
+        heading = self._heading(v)
+        facing = f" · FACING {heading:03d}°" if heading else ""
+        self._engrave(frame, f"TRK-1 · SURVEILLANCE · RNG {rng:g} NM{facing}", self.trk)
+        ox, oy = self.fan_o
+        r = self.fan_r
+        # the sweep: across and back once per SWEEP_S, its trail behind it
+        p = (v.now % SWEEP_S) / SWEEP_S
+        a = -ARC_HALF + (2 * p if p < 0.5 else 2 - 2 * p) * 2 * ARC_HALF
+        back = -1 if p < 0.5 else 1          # the side the trail is on
+        trail = pygame.Surface((2 * r + 4, r + 4), 0, 32)
+        trail.fill((0, 0, 0))
+        oc = r + 2
+        steps = 8
+        for i in range(steps):
+            b0 = a + back * TRAIL_DEG * (1 - i / steps)
+            b1 = a + back * TRAIL_DEG * (1 - (i + 1) / steps)
+            b0, b1 = (max(-ARC_HALF, min(ARC_HALF, b)) for b in (b0, b1))
+            if abs(b1 - b0) < 0.1:
+                continue
+            lo, hi = min(b0, b1), max(b0, b1)
+            pts = [(oc, oc)] + D.arc_points(oc, oc, r, lo, hi + 0.6, 2.0)
+            pygame.draw.polygon(trail, D.fade(th.active, 0.03 + 0.12 * (i + 1) / steps), pts)
+        frame.blit(trail, (ox - oc, oy - oc), special_flags=ADD)
+        edge = D.fade(th.active, 0.5)
+        ring = D.fade(th.active, 0.42)
+        D.arc(frame, edge, ox, oy, r, -ARC_HALF, ARC_HALF)
+        for b in (-ARC_HALF, ARC_HALF):
+            D.line(frame, edge, (ox, oy), D.polar(ox, oy, r, b))
+        D.dashed_line(frame, D.fade(th.active, 0.35), (ox, oy), (ox, oy - r), 4, 6)
+        keepout = []
+        values = fan_rings(rng)
+        for val in values:
+            D.dashed_arc(frame, ring, ox, oy, r * val / rng, -ARC_HALF, ARC_HALF, 4, 6)
+        for val in values + [rng]:
+            px, py = D.polar(ox, oy, r * val / rng, -ARC_HALF)
+            keepout.append(self.f.text(f"{val:g}", 16, th.grey, "bold").blit(
+                frame, px - 4, py + 14, "right"))
+        self._keepout = [k for k in keepout if k]
+        D.line(frame, D.mix(th.active, (255, 255, 255), 0.65), (ox, oy), D.polar(ox, oy, r, a), 2)
+        pygame.draw.polygon(frame, th.text, [(ox, oy - 9), (ox - 9, oy + 8), (ox + 9, oy + 8)])
+        self._targets(frame, v, rng)
+        box = inner(self.trk)
+        self.f.text(v.feed_status[0], 13, th.dim, "bold", 2).blit(frame, box.right - 12,
+                                                                 box.bottom - 12, "right")
+        self._view_button(frame, v)
         self._lock_button(frame, v)
 
     def _rings(self, th):
@@ -391,14 +472,13 @@ class Console(Layout):
 
     def _targets(self, frame, v, rng):
         th = v.theme
-        cx, cy, r = self.scope_c[0], self.scope_c[1], self.scope_r
         sel = v.selected.hex if (v.panel == "aircraft" and v.selected) else None
         items = []
         for t in v.tracks:
-            d = t.dist / rng * r
-            if d > r:
+            xy = self._scope_xy(v, t.dist, t.bearing, rng)
+            if xy is None:
                 continue
-            x, y = D.polar(cx, cy, d, t.bearing)
+            x, y = xy
             self._hits.append((t.hex, x, y))
             far = t.dist > rng * FAR
             if t.hex == sel:
@@ -455,7 +535,7 @@ class Console(Layout):
                 taken.append(rect)
         ap_col = D.fade(th.label, 0.4 if sel else 0.75)
         marks = airport_symbols(frame, v.airports,
-                                lambda d, b: D.polar(cx, cy, d / rng * r, b), ap_col,
+                                lambda d, b: self._scope_xy(v, d, b, rng), ap_col,
                                 self.AIRPORT_R, clip.inflate(-8, -8), taken,
                                 selected=v.selected_airport, sel_color=th.warn)
         self._ap_hits = marks
@@ -512,6 +592,22 @@ class Console(Layout):
         self.f.text(v.wx_status[0], 13, th.dim, "bold", 2).blit(frame, box.right - 12,
                                                                box.bottom - 12, "right")
         self._lock_button(frame, v)
+
+    @staticmethod
+    def _view_rect(box):
+        """VIEW sits right above LOCK, bottom left of the big monitor."""
+        return pygame.Rect(box.x + 12, box.bottom - 12 - 2 * LOCK_H - 10, LOCK_W, LOCK_H)
+
+    def _view_button(self, frame, v):
+        """VIEW on the flight scope: ARC or ROSE, a tap switches."""
+        th = v.theme
+        r = self._view_rect(inner(self.trk))
+        on = v.pressed == "view"
+        pygame.draw.rect(frame, th.active if on else D.fade(th.active, 0.45), r, 2)
+        col = th.active if on else D.mix(th.active, th.text, 0.35)
+        label = "VIEW " + ("ARC" if self._arc_view(v) else "ROSE")
+        self.f.text(label, 15, col, "bold", 2).blit_middle(frame, r.centerx, r.centery, "center")
+        self._buttons.append((r.inflate(16, 8), ("menu", "view")))
 
     def _lock_button(self, frame, v):
         """LOCK, bottom left of the big monitor: lit in EXTREME's color while on."""
@@ -736,12 +832,16 @@ class Console(Layout):
         big = self.f.text(U.temp(c.temp, units, False), 62, th.active, "extrabold", 1)
         big.blit(frame, x0, box.y + 80)
         xt = max(box.x + 132, x0 + big.width + 26)
-        self.f.text((c.condition or "---").upper()[:14], 20, th.text, "bold", 2).blit(
-            frame, xt, box.y + 50)
+        lines = fit_lines(lambda t, sz: self.f.text(t, sz, th.text, "bold", 2 * sz / 20),
+                          (c.condition or "---").upper(), box.right - 12 - xt, 20)
+        two = len(lines) > 1      # a long one takes two lines, H / L moves down
+        for ln, y in zip(lines, (36, 58) if two else (50,)):
+            ln.blit(frame, xt, box.y + y)
+        y = box.y + (84 if two else 77)
         h = self.f.text(f"H {U.temp(c.hi, units, False)}", 18, th.warn, "bold", 1)
-        h.blit(frame, xt, box.y + 77)
+        h.blit(frame, xt, y)
         self.f.text(f"L {U.temp(c.lo, units, False)}", 18, th.label, "bold", 1).blit(
-            frame, xt + h.width + 14, box.y + 77)
+            frame, xt + h.width + 14, y)
         fb = inner(FCST)
         self._precip_chart(frame, v, c, fb.x + 14, fb.right - 14, fb.y + 165)
 
@@ -757,8 +857,11 @@ class Console(Layout):
             metric = U.metric(units)
             big = self.f.text(U.temp(c.temp, units), 56, th.active, "extrabold", 1)
             big.blit(frame, x0, box.y + 54)
-            self.f.text((c.condition or "---").upper()[:14], 20, th.text, "bold", 2).blit(
-                frame, x0 + big.width + 16, box.y + 52)
+            xt = x0 + big.width + 16
+            lines = fit_lines(lambda t, sz: self.f.text(t, sz, th.text, "bold", 2 * sz / 20),
+                              (c.condition or "---").upper(), x1 - xt, 20)
+            for ln, y in zip(lines, (30, 52) if len(lines) > 1 else (52,)):
+                ln.blit(frame, xt, box.y + y)
             if c.precip_1h is None:
                 pr = "---"
             else:

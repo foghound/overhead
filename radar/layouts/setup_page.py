@@ -35,9 +35,10 @@ GUIDE3 = {
         ("RNG ▲ ▼", "ZOOM OUT / IN. PINCH WORKS TOO"), ("LOCK", "STAYS ON THIS SCREEN + ZOOM"),
         ("MENU", "SETTINGS, WI-FI, POWER")],
         "LIT KEY = THE SCREEN YOU'RE ON"),
-    "console": ("3 KEYS, TOP RIGHT. LOCK IS UNDER THE SCOPE.", [
+    "console": ("3 KEYS, TOP RIGHT. VIEW AND LOCK ARE UNDER THE SCOPE.", [
         ("SETUP", "SETTINGS, RANGE, WI-FI, POWER"), ("WEATHER", "WEATHER. TAP IT FOR NOW + 24 HRS"),
-        ("FLIGHT", "AIRCRAFT ON THE RADAR"), ("LOCK", "STAYS ON THIS SCREEN + ZOOM")],
+        ("FLIGHT", "AIRCRAFT ON THE RADAR"),
+        ("VIEW · LOCK", "ARC OR ROSE · STAYS ON THIS SCREEN + ZOOM")],
         "LIT = THE SCREEN YOU'RE ON. TAP IT AGAIN TO HIDE THE SIDE COLUMN. PINCH TO ZOOM."),
     "lcars": ("THE COLORED BLOCKS ON THE LEFT ARE THE BUTTONS.", [
         ("FLIGHT", "AIRCRAFT ON THE RADAR"), ("WEATHER", "WEATHER. TAP IT FOR NOW + 24 HRS"),
@@ -426,8 +427,10 @@ class SetupPage:
                 x, y = m(r.centerx, r.bottom)
                 self._lead(frame, col, [(x, y), (x, ly[row]), (tip, ly[row])])
             lock = pygame.Rect(TRK.x + INSET + 12, TRK.bottom - INSET - 12 - LOCK_H, LOCK_W, LOCK_H)
-            x, y = m(lock.right, lock.centery)
-            self._lead(frame, col, [(x, y), (615, y), (615, ly[4]), (tip, ly[4])])
+            view = lock.move(0, -(LOCK_H + 10))
+            for r in (view, lock):          # both into the last callout
+                x, y = m(r.right, r.centery)
+                self._lead(frame, col, [(x, y), (615, y), (615, ly[4]), (tip, ly[4])])
             callout_rows = [ROWS[i + 1] for i in range(len(rows))]
         elif style == "lcars":
             from .lcars import ROWS as LROW_KEYS

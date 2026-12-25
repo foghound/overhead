@@ -104,9 +104,11 @@ Tests: `pip install pytest`, then `python -m pytest`.
 
 MENU → STYLE switches between three (see them all in [sample-images](sample-images/)):
 
-- Cockpit: the 1988 nav display. ARC shows the 100° the arc faces, ROSE shows all 360°. Pick which way the arc faces on the phone page.
+- Cockpit: the 1988 nav display.
 - Console: a panel of old monitors w/ a phosphor sweep. Tap the lit FLIGHT or WEATHER key to hide the side column. Uses more CPU than the others b/c of the sweep.
 - LCARS: the Star Trek look (more below).
+
+VIEW works in all three: ARC shows the 100° the arc faces, ROSE shows all 360°. It's in MENU on Cockpit and LCARS, and on Console it's the VIEW key above LOCK. Pick which way the arc faces on the phone page.
 
 Palettes: Default Neon, Mono Green, Desert Duo, Enterprise and Icing. Planes are colored by type, and red is saved for emergency squawks.
 
@@ -145,7 +147,7 @@ It stays under Picard's 78xxx until 2063. If this repo is still used in 2063, i'
 
 ## Technical Notes
 
-- Plug it in to turn it on. MENU → POWER has SLEEP and SHUT DOWN.
+- Plug it in to turn it on. MENU → POWER has SLEEP and SHUT DOWN (tap the one you want).
 - The Pi has no clock battery, so after a power cut the time shows `--:--` until it gets the time from the internet.
 - Radar and weather swap every 5 min so the screen doesn't burn in. Change it under POWER on the phone page, or LOCK to stop it.
 - On start it waits up to 14 s for Wi-Fi, then loads the data. No Wi-Fi by then opens the Wi-Fi page, and connecting goes back to the start screen to load. If the Wi-Fi drops later for 45 s, the Wi-Fi page opens. NetworkManager saves the passwords, not the app.
